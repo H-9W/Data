@@ -33,6 +33,8 @@ object NetworkProbe {
     /** 明确的软热点命名规则（不同厂商/系统版本命名差异较大）。 */
     private val USB_OR_BT = Regex("^(rndis\\d*|usb\\d*|bt-pan\\d*|bt\\d+)$")
     private val BRIDGE = Regex("^br\\d*$")
+    /** 接口名会进入 root shell 命令，手动输入必须严格白名单校验。 */
+    private val IFACE_NAME = Regex("^[A-Za-z][A-Za-z0-9_.-]{0,31}$")
 
     private val EXCLUDED_PREFIX = listOf(
         "lo", "rmnet", "ccmni", "dummy", "p2p", "sit", "ip6tnl", "tun", "tap",
@@ -46,6 +48,7 @@ object NetworkProbe {
 
     fun detect(overrideIface: String?, overrideGateway: String?): HotspotDetection {
         val iface = overrideIface?.trim().orEmpty()
+            .takeIf { it.isEmpty() || IFACE_NAME.matches(it) }.orEmpty()
         val gateway = overrideGateway?.trim().orEmpty()
 
         val tethered = detectTetheredInterfaces()

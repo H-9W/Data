@@ -1,6 +1,7 @@
 package com.yuqi.portal.core
 
 import android.content.Context
+import androidx.core.content.edit
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.SessionSettings
 import java.security.MessageDigest
@@ -16,29 +17,29 @@ class SettingsStore(context: Context) : SessionSettings {
             AuthMode.valueOf(prefs.getString(KEY_MODE, AuthMode.PASSWORD.name) ?: AuthMode.PASSWORD.name)
         }.getOrDefault(AuthMode.PASSWORD)
         set(value) {
-            prefs.edit().putString(KEY_MODE, value.name).apply()
+            prefs.edit { putString(KEY_MODE, value.name) }
         }
 
     var portalPort: Int
         get() = prefs.getInt(KEY_PORT, DEFAULT_PORT).coerceIn(1, 65535)
         set(value) {
-            prefs.edit().putInt(KEY_PORT, value.coerceIn(1, 65535)).apply()
+            prefs.edit { putInt(KEY_PORT, value.coerceIn(1, 65535)) }
         }
 
     var overrideIface: String?
         get() = prefs.getString(KEY_IFACE, null)?.takeIf { it.isNotBlank() }
         set(value) {
-            prefs.edit().apply {
+            prefs.edit {
                 if (value.isNullOrBlank()) remove(KEY_IFACE) else putString(KEY_IFACE, value.trim())
-            }.apply()
+            }
         }
 
     var overrideGateway: String?
         get() = prefs.getString(KEY_GATEWAY, null)?.takeIf { it.isNotBlank() }
         set(value) {
-            prefs.edit().apply {
+            prefs.edit {
                 if (value.isNullOrBlank()) remove(KEY_GATEWAY) else putString(KEY_GATEWAY, value.trim())
-            }.apply()
+            }
         }
 
     val hasCustomPassword: Boolean
@@ -53,7 +54,7 @@ class SettingsStore(context: Context) : SessionSettings {
 
     fun setPassword(pwd: String) {
         require(pwd.length >= 4) { "密码长度至少 4 位" }
-        prefs.edit().putString(KEY_PASSWORD_HASH, sha256(pwd)).apply()
+        prefs.edit { putString(KEY_PASSWORD_HASH, sha256(pwd)) }
     }
 
     override fun approvedName(mac: String): String? {
@@ -67,17 +68,17 @@ class SettingsStore(context: Context) : SessionSettings {
         val key = normalize(mac)
         val set = currentApproved().filterNot { it.startsWith("$key$SEP") }.toMutableSet()
         set += "$key$SEP$name"
-        prefs.edit().putStringSet(KEY_APPROVED, set).apply()
+        prefs.edit { putStringSet(KEY_APPROVED, set) }
     }
 
     override fun removeApproved(mac: String) {
         val key = normalize(mac)
         val set = currentApproved().filterNot { it.startsWith("$key$SEP") }.toSet()
-        prefs.edit().putStringSet(KEY_APPROVED, set).apply()
+        prefs.edit { putStringSet(KEY_APPROVED, set) }
     }
 
     fun clearApprovals() {
-        prefs.edit().remove(KEY_APPROVED).apply()
+        prefs.edit { remove(KEY_APPROVED) }
     }
 
     /** 设备自定义名称：键为规范化 MAC，值为用户设置的名字。 */
@@ -96,7 +97,7 @@ class SettingsStore(context: Context) : SessionSettings {
             .filterNot { it.startsWith("$key$SEP") }
             .toMutableSet()
         if (!name.isNullOrBlank()) set += "$key$SEP${name.trim()}"
-        prefs.edit().putStringSet(KEY_ALIASES, set).apply()
+        prefs.edit { putStringSet(KEY_ALIASES, set) }
     }
 
     private fun currentApproved(): Set<String> =

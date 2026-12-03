@@ -12,6 +12,10 @@ local.properties
 *.apk
 *.aab
 
+# 内部工作记录
+.workbuddy/
+.trae/
+
 # 系统文件
 .DS_Store
 Thumbs.db

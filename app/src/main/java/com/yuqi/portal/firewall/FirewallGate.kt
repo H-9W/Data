@@ -19,6 +19,8 @@ class FirewallGate(private val binary: String = "iptables") {
 
     @Synchronized
     fun install(iface: String, gatewayIp: String, portalPort: Int): Boolean {
+        // 纵深防御：所有参数都会拼进 root shell 命令，必须先校验再执行
+        if (!isValidIface(iface) || !isValidIp(gatewayIp) || portalPort !in 1..65535) return false
         uninstall()
         this.iface = iface
         this.gatewayIp = gatewayIp
@@ -182,6 +184,9 @@ class FirewallGate(private val binary: String = "iptables") {
         private const val CHAIN_UP = "YQ_UP"
         private const val CHAIN_DOWN = "YQ_DOWN"
         private val IPV4 = Regex("\\b(\\d{1,3}(?:\\.\\d{1,3}){3})\\b")
+        private val IFACE_NAME = Regex("^[A-Za-z][A-Za-z0-9_.-]{0,31}$")
+
+        private fun isValidIface(value: String): Boolean = IFACE_NAME.matches(value.trim())
 
         private fun isValidIp(ip: String): Boolean {
             if (!IPV4.matches(ip.trim())) return false

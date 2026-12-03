@@ -10,6 +10,10 @@ import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.Executors
 
+private const val MAX_BODY_BYTES = 64 * 1024
+private const val MAX_HEADER_LINES = 100
+private const val MAX_LINE_LENGTH = 8192
+
 data class HttpRequest(
     val method: String,
     val path: String,
@@ -89,15 +93,18 @@ class HttpServer(
             val output = client.getOutputStream()
 
             val requestLine = readLine(input) ?: return
+            if (requestLine.length > MAX_LINE_LENGTH) return
             val parts = requestLine.split(' ', limit = 3)
             if (parts.size < 2) return
             val method = parts[0].uppercase(Locale.US)
             val target = parts[1]
 
             val headers = LinkedHashMap<String, String>()
+            var headerLines = 0
             while (true) {
                 val line = readLine(input) ?: break
                 if (line.isEmpty()) break
+                if (++headerLines > MAX_HEADER_LINES || line.length > MAX_LINE_LENGTH) return
                 val idx = line.indexOf(':')
                 if (idx > 0) {
                     headers[line.substring(0, idx).trim().lowercase(Locale.US)] =
@@ -106,6 +113,13 @@ class HttpServer(
             }
 
             val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            if (contentLength > MAX_BODY_BYTES) {
+                writeResponse(
+                    output, method,
+                    HttpResponse(413, "text/plain; charset=utf-8", body = "Payload Too Large".toByteArray())
+                )
+                return
+            }
             val bodyBytes = if (contentLength > 0 && method != "GET" && method != "HEAD") {
                 readBytes(input, contentLength)
             } else ByteArray(0)
@@ -215,6 +229,7 @@ class HttpServer(
         400 -> "Bad Request"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
+        413 -> "Payload Too Large"
         500 -> "Internal Server Error"
         else -> "OK"
     }

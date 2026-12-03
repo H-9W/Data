@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.UiState
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.ui.components.SectionCard
@@ -67,6 +68,30 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "当前版本",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatusPill(label = BuildConfig.VERSION_NAME, color = colors.ok)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "本次更新",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                UpdateLine("修复了部分情况下应用闪退的问题")
+                UpdateLine("让热点连接更安全、更稳定")
+                UpdateLine("优化了一些使用细节")
+            }
+        }
+
         item {
             SectionCard {
                 Text(
@@ -312,6 +337,23 @@ fun SettingsScreen(
                 onStopPortal()
                 showStopConfirm = false
             }
+        )
+    }
+}
+
+@Composable
+private fun UpdateLine(text: String) {
+    Row(modifier = Modifier.padding(vertical = 2.dp)) {
+        Text(
+            text = "•",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(14.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.yuqi.portal.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -78,9 +80,18 @@ class PortalService : Service() {
         }
         collectJob = scope.launch {
             controller.uiState.collect { state ->
-                runCatching {
-                    NotificationManagerCompat.from(this@PortalService)
-                        .notify(NOTIFICATION_ID, buildNotification(state))
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(
+                        this@PortalService,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+                    try {
+                        NotificationManagerCompat.from(this@PortalService)
+                            .notify(NOTIFICATION_ID, buildNotification(state))
+                    } catch (_: SecurityException) {
+                        // 权限被撤销时忽略，避免前台服务崩溃
+                    }
                 }
             }
         }
@@ -116,7 +127,6 @@ class PortalService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
