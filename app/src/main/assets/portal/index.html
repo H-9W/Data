@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>域启热点门户</title>
+<style>
+  :root {
+    --bg: #f2f6f5;
+    --bg-2: #e3efec;
+    --card: #ffffff;
+    --text: #10201d;
+    --muted: #647772;
+    --line: #dce8e5;
+    --accent: #0f766e;
+    --accent-strong: #0b5f59;
+    --accent-soft: #e2f2ef;
+    --danger: #c0392b;
+    --danger-soft: #fdecea;
+    --ok: #12805c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1413;
+      --bg-2: #10201e;
+      --card: #14211f;
+      --text: #e6f0ed;
+      --muted: #93a7a2;
+      --line: #243634;
+      --accent: #2bb3a3;
+      --accent-strong: #35c8b6;
+      --accent-soft: #173029;
+      --danger: #ff6b5e;
+      --danger-soft: #341a17;
+      --ok: #3ddc97;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    padding: 24px 18px calc(24px + env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, var(--bg-2), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    transition: background .3s ease, color .3s ease;
+  }
+  .wrap { width: 100%; max-width: 420px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    padding: 30px 24px 24px;
+    box-shadow: 0 24px 60px -30px rgba(9, 40, 36, .35);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .mark {
+    width: 44px; height: 44px; border-radius: 13px;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+    color: #fff; font-size: 20px; font-weight: 700; letter-spacing: 1px;
+    box-shadow: 0 10px 22px -12px var(--accent);
+  }
+  .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: .5px; }
+  .brand p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+  .view h2 { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
+  .view { animation: fade .35s ease; }
+  .hidden { display: none !important; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 8px; color: var(--muted); }
+  input {
+    width: 100%; padding: 14px 15px; font-size: 16px;
+    color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 13px;
+    outline: none; transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  input::placeholder { color: var(--muted); opacity: .7; }
+  button {
+    width: 100%; margin-top: 24px; padding: 15px 18px;
+    font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
+    background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+    border: 0; border-radius: 14px;
+    transition: transform .12s ease, opacity .2s ease, box-shadow .2s ease;
+    box-shadow: 0 14px 28px -16px var(--accent);
+  }
+  button:active { transform: translateY(1px) scale(.995); }
+  button:disabled { opacity: .55; cursor: default; box-shadow: none; }
+  button.ghost {
+    color: var(--accent); background: var(--accent-soft);
+    box-shadow: none; border: 1px solid transparent;
+  }
+  .err { min-height: 18px; margin: 12px 2px 0; font-size: 13px; color: var(--danger); }
+  .muted { color: var(--muted); font-size: 13.5px; line-height: 1.6; margin: 6px 0 0; }
+  .center { text-align: center; }
+  .center h2 { margin-top: 18px; }
+  .spinner {
+    width: 52px; height: 52px; margin: 6px auto 0;
+    border-radius: 50%;
+    border: 4px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    animation: spin 1s linear infinite;
+  }
+  .ok-circle, .err-circle {
+    width: 64px; height: 64px; margin: 4px auto 0;
+    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  }
+  .ok-circle { background: var(--accent-soft); color: var(--ok); }
+  .err-circle { background: var(--danger-soft); color: var(--danger); font-size: 30px; font-weight: 700; }
+  .ok-circle svg { width: 34px; height: 34px; }
+  .footer { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--muted); opacity: .85; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="brand">
+        <div class="mark">域</div>
+        <div>
+          <h1>域启热点门户</h1>
+          <p>连接热点后，请先完成上网验证</p>
+        </div>
+      </div>
+
+      <section id="view-form" class="view">
+        <label for="nickname">昵称</label>
+        <input id="nickname" maxlength="20" placeholder="请输入 1-20 个字符" autocomplete="off">
+        <div id="pwd-group">
+          <label for="password">密码</label>
+          <input id="password" type="password" placeholder="请输入上网密码" autocomplete="current-password">
+        </div>
+        <button id="submit" type="button">连接上网</button>
+        <p id="form-error" class="err"></p>
+      </section>
+
+      <section id="view-pending" class="view hidden center">
+        <div class="spinner"></div>
+        <h2>等待管理员审批…</h2>
+        <p class="muted">管理员通过后会自动放行，请保持页面开启</p>
+      </section>
+
+      <section id="view-success" class="view hidden center">
+        <div class="ok-circle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12.5l5 5L20 6.5"></path>
+          </svg>
+        </div>
+        <h2>已通过验证，可以上网了</h2>
+        <p class="muted">现在可以关闭此页面</p>
+      </section>
+
+      <section id="view-error" class="view hidden center">
+        <div class="err-circle">!</div>
+        <h2 id="error-title">无法上网</h2>
+        <p id="error-desc" class="muted"></p>
+        <button id="back" type="button" class="ghost">返回重试</button>
+      </section>
+    </div>
+    <div class="footer">域启 · 仅限已授权的访客使用</div>
+  </div>
+
+<script>
+(function () {
+  var mode = 'PASSWORD';
+  var polling = null;
+  var busy = false;
+
+  function $(id) { return document.getElementById(id); }
+
+  function show(name) {
+    ['form', 'pending', 'success', 'error'].forEach(function (key) {
+      var el = $('view-' + key);
+      if (el) el.classList.toggle('hidden', key !== name);
+    });
+  }
+
+  function setBusy(value) {
+    busy = value;
+    var btn = $('submit');
+    btn.disabled = value;
+    btn.textContent = value ? '提交中…' : (mode === 'APPROVAL' ? '申请上网' : '连接上网');
+  }
+
+  function request(url, options) {
+    return fetch(url, options || {}).then(function (response) {
+      if (!response.ok && response.status !== 204) throw new Error('HTTP ' + response.status);
+      return response.json();
+    });
+  }
+
+  function loadConfig() {
+    return request('/api/config').then(function (config) {
+      mode = config.mode === 'APPROVAL' ? 'APPROVAL' : 'PASSWORD';
+      $('pwd-group').classList.toggle('hidden', mode === 'APPROVAL');
+      $('submit').textContent = mode === 'APPROVAL' ? '申请上网' : '连接上网';
+    }).catch(function () {
+      // 保持默认密码模式，不打断用户
+    });
+  }
+
+  function nickname() {
+    return ($('nickname').value || '').trim();
+  }
+
+  function showError(message) {
+    $('error-title').textContent = '无法上网';
+    $('error-desc').textContent = message || '网络异常，请重试';
+    show('error');
+  }
+
+  function stopPoll() {
+    if (polling) {
+      clearInterval(polling);
+      polling = null;
+    }
+  }
+
+  function startPoll() {
+    if (polling) return;
+    polling = setInterval(function () {
+      request('/api/status').then(function (result) {
+        if (result.status === 'APPROVED') {
+          applyStatus('APPROVED');
+        } else if (result.status === 'REJECTED') {
+          applyStatus('REJECTED', '管理员已拒绝本次申请');
+        }
+      }).catch(function () {
+        // 单次网络波动时继续轮询
+      });
+    }, 2000);
+  }
+
+  function applyStatus(status, message) {
+    if (status === 'APPROVED') {
+      stopPoll();
+      show('success');
+    } else if (status === 'PENDING') {
+      show('pending');
+      startPoll();
+    } else if (status === 'REJECTED') {
+      stopPoll();
+      showError(message || '管理员已拒绝本次申请');
+    } else if (status === 'ERROR') {
+      showError(message || '网络异常，请重试');
+    } else {
+      stopPoll();
+      show('form');
+    }
+  }
+
+  function submit() {
+    if (busy) return;
+    var name = nickname();
+    if (name.length < 1 || name.length > 20) {
+      $('form-error').textContent = '请输入 1-20 个字符的昵称';
+      return;
+    }
+    $('form-error').textContent = '';
+
+    var url = '/api/login';
+    var payload = { name: name };
+    if (mode === 'APPROVAL') {
+      url = '/api/request';
+    } else {
+      var password = $('password').value || '';
+      if (!password) {
+        $('form-error').textContent = '请输入密码';
+        return;
+      }
+      payload.password = password;
+    }
+
+    setBusy(true);
+    request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (result) {
+      applyStatus(result.status, result.message);
+    }).catch(function () {
+      showError('网络异常，请重试');
+    }).then(function () {
+      setBusy(false);
+    });
+  }
+
+  $('submit').addEventListener('click', submit);
+  $('back').addEventListener('click', function () {
+    stopPoll();
+    show('form');
+    loadConfig();
+  });
+  $('password').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') submit();
+  });
+  $('nickname').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') submit();
+  });
+
+  loadConfig();
+  request('/api/status').then(function (result) {
+    if (result.status === 'APPROVED') show('success');
+    else if (result.status === 'PENDING') applyStatus('PENDING');
+  }).catch(function () {
+    // 首次状态读取失败时保持表单
+  });
+})();
+</script>
+</body>
+</html>
