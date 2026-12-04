@@ -36,64 +36,101 @@ class FirewallGate(private val binary: String = "iptables") {
         // 纵深防御：所有参数都会拼进 root shell 命令，必须先校验再执行
         if (!isValidIface(iface) || !isValidIp(gatewayIp) || portalPort !in 1..65535) return false
         if (dnsPort != 0 && dnsPort !in 1..65535) return false
-        uninstall()
+
+        // 首次启动只清理遗留的直连放行规则；重复启动才走完整卸载，减少 su 调用
+        if (this.iface != null || installed) {
+            uninstall()
+        } else {
+            purgeDirectRules()
+            synchronized(directIps) { directIps.clear() }
+        }
         this.iface = iface
         this.gatewayIp = gatewayIp
         this.portalPort = portalPort
         this.dnsPort = dnsPort
 
-        // NAT：先清空，避免残留规则累积
-        run("-t", "nat", "-N", CHAIN_NAT)
-        run("-t", "nat", "-F", CHAIN_NAT)
-
-        val redirectOk = installPortalRedirect(iface, gatewayIp, portalPort)
-
-        // 未认证设备的 DNS 全部交给内置 DNS 应答（放行过的设备在 allow() 中提前 RETURN）
-        if (dnsPort > 0) {
-            dnsRedirected = run(
-                "-t", "nat", "-A", CHAIN_NAT,
-                "-i", iface, "-p", "udp", "--dport", "53",
-                "-j", "REDIRECT", "--to-ports", "$dnsPort"
-            ).ok
-            if (!dnsRedirected) {
-                dnsRedirected = run(
-                    "-t", "nat", "-A", CHAIN_NAT,
-                    "-i", iface, "-p", "udp", "--dport", "53",
-                    "-j", "DNAT", "--to-destination", "$gatewayIp:$dnsPort"
-                ).ok
-            }
+        // 所有规则合并成一次 su 调用：20 多条 iptables 命令串行执行，
+        // 避免每条规则都拉起一个 su 进程导致「启动门户」要等好几秒。
+        val sb = StringBuilder()
+        fun sh(command: String) {
+            sb.append("iptables -w ").append(command).append("; ")
         }
 
-        val natJumpOk = ensureJump(listOf("-t", "nat"), "PREROUTING", CHAIN_NAT, iface)
+        sh("-t nat -N $CHAIN_NAT 2>/dev/null")
+        sh("-t nat -F $CHAIN_NAT")
+        sh(
+            "-t nat -A $CHAIN_NAT -i $iface -p tcp --dport 80 -j REDIRECT --to-ports $portalPort 2>/dev/null" +
+                " || iptables -w -t nat -A $CHAIN_NAT -i $iface -p tcp --dport 80 -j DNAT --to-destination $gatewayIp:$portalPort"
+        )
+        if (dnsPort > 0) {
+            sh(
+                "-t nat -A $CHAIN_NAT -i $iface -p udp --dport 53 -j REDIRECT --to-ports $dnsPort 2>/dev/null" +
+                    " || iptables -w -t nat -A $CHAIN_NAT -i $iface -p udp --dport 53 -j DNAT --to-destination $gatewayIp:$dnsPort"
+            )
+        }
+        sh(
+            "-t nat -C PREROUTING -i $iface -j $CHAIN_NAT" +
+                " || iptables -w -t nat -I PREROUTING 1 -i $iface -j $CHAIN_NAT"
+        )
 
-        // 计数链：必须放在准入链之前，因为 YQ_GATE 内的 ACCEPT 会终止 FORWARD 遍历
-        run("-N", CHAIN_UP)
-        run("-F", CHAIN_UP)
-        run("-N", CHAIN_DOWN)
-        run("-F", CHAIN_DOWN)
-        run("-A", CHAIN_UP, "-j", "RETURN")
-        run("-A", CHAIN_DOWN, "-j", "RETURN")
-        val upJumpOk = ensureJump(emptyList(), "FORWARD", CHAIN_UP, iface, inDirection = true)
-        val downJumpOk = ensureJump(emptyList(), "FORWARD", CHAIN_DOWN, iface, inDirection = false)
+        sh("-N $CHAIN_UP 2>/dev/null")
+        sh("-F $CHAIN_UP")
+        sh("-N $CHAIN_DOWN 2>/dev/null")
+        sh("-F $CHAIN_DOWN")
+        sh("-A $CHAIN_UP -j RETURN")
+        sh("-A $CHAIN_DOWN -j RETURN")
+        sh("-C FORWARD -i $iface -j $CHAIN_UP || iptables -w -I FORWARD 1 -i $iface -j $CHAIN_UP")
+        sh("-C FORWARD -o $iface -j $CHAIN_DOWN || iptables -w -I FORWARD 1 -o $iface -j $CHAIN_DOWN")
 
-        // 准入：未放行设备一律 DROP；先清空，保证每次只有一条默认 DROP。
-        // 443（HTTPS/QUIC）与 853（Private DNS）快速拒绝，避免客户端在探测阶段长时间等待，
-        // 部分 ROM 会因此把热点判定为「无法连接该网络」。
-        run("-N", CHAIN_GATE)
-        run("-F", CHAIN_GATE)
-        run("-A", CHAIN_GATE, "-p", "tcp", "--dport", "443", "-j", "REJECT", "--reject-with", "tcp-reset")
-        run("-A", CHAIN_GATE, "-p", "udp", "--dport", "443", "-j", "REJECT", "--reject-with", "icmp-port-unreachable")
-        run("-A", CHAIN_GATE, "-p", "tcp", "--dport", "853", "-j", "REJECT", "--reject-with", "tcp-reset")
-        run("-A", CHAIN_GATE, "-p", "udp", "--dport", "853", "-j", "REJECT", "--reject-with", "icmp-port-unreachable")
-        run("-A", CHAIN_GATE, "-p", "tcp", "--dport", "53", "-j", "REJECT", "--reject-with", "tcp-reset")
-        run("-A", CHAIN_GATE, "-j", "DROP")
-        val gateJumpOk = ensureJump(emptyList(), "FORWARD", CHAIN_GATE, iface, inDirection = true)
+        sh("-N $CHAIN_GATE 2>/dev/null")
+        sh("-F $CHAIN_GATE")
+        sh("-A $CHAIN_GATE -p tcp --dport 443 -j REJECT --reject-with tcp-reset")
+        sh("-A $CHAIN_GATE -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable")
+        sh("-A $CHAIN_GATE -p tcp --dport 853 -j REJECT --reject-with tcp-reset")
+        sh("-A $CHAIN_GATE -p udp --dport 853 -j REJECT --reject-with icmp-port-unreachable")
+        sh("-A $CHAIN_GATE -p tcp --dport 53 -j REJECT --reject-with tcp-reset")
+        sh("-A $CHAIN_GATE -j DROP")
+        sh(
+            "-C FORWARD -i $iface -j $CHAIN_GATE" +
+                " || iptables -w -I FORWARD 3 -i $iface -j $CHAIN_GATE" +
+                " || iptables -w -I FORWARD 1 -i $iface -j $CHAIN_GATE"
+        )
+
+        sb.append("echo '##YQ_NAT##'; iptables -w -t nat -S $CHAIN_NAT; ")
+        sb.append("echo '##YQ_PRE##'; iptables -w -t nat -S PREROUTING; ")
+        sb.append("echo '##YQ_FWD##'; iptables -w -S FORWARD; ")
+        sb.append("echo '##YQ_END##'")
+
+        val res = RootShell.run(sb.toString(), 15000)
+        val nat = between(res.stdout, "##YQ_NAT##", "##YQ_PRE##")
+        val prerouting = between(res.stdout, "##YQ_PRE##", "##YQ_FWD##")
+        val forward = between(res.stdout, "##YQ_FWD##", "##YQ_END##")
+
+        val portalLine = nat.lineSequence().firstOrNull { it.contains("--dport 80") }
+        redirectMode = when {
+            portalLine?.contains("--to-ports") == true -> "REDIRECT"
+            portalLine?.contains("--to-destination") == true -> "DNAT"
+            else -> "none"
+        }
+        dnsRedirected = nat.contains("--dport 53")
 
         counterIps.clear()
         synchronized(directIps) { directIps.clear() }
-        // DNS 重定向失败不影响准入与弹窗主流程，因此不计入成功判定
-        installed = redirectOk && natJumpOk && upJumpOk && downJumpOk && gateJumpOk
+        installed = res.ok &&
+            redirectMode != "none" &&
+            prerouting.contains(CHAIN_NAT) &&
+            forward.contains(CHAIN_GATE) &&
+            forward.contains(CHAIN_UP) &&
+            forward.contains(CHAIN_DOWN)
         return installed
+    }
+
+    private fun between(raw: String, start: String, end: String): String {
+        val from = raw.indexOf(start)
+        if (from < 0) return ""
+        val after = from + start.length
+        val to = raw.indexOf(end, after)
+        return if (to < 0) raw.substring(after) else raw.substring(after, to)
     }
 
     @Synchronized

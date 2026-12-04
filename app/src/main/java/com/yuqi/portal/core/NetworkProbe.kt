@@ -89,21 +89,27 @@ object NetworkProbe {
         )
     }
 
+    @Volatile
+    private var cachedBinary: String? = null
+
     fun detectIptablesBinary(): String? {
+        cachedBinary?.let { return it }
         for (candidate in listOf("iptables", "iptables-nft")) {
             val res = RootShell.run("command -v $candidate 2>/dev/null", 4000)
-            if (res.stdout.trim().isNotEmpty()) return candidate
+            if (res.stdout.trim().isNotEmpty()) return candidate.also { cachedBinary = it }
         }
         val fallback = RootShell.run("ls /system/bin/iptables /system/bin/iptables-nft 2>/dev/null", 4000)
         val names = fallback.stdout.lineSequence()
             .map { it.trim().substringAfterLast('/') }
             .filter { it == "iptables" || it == "iptables-nft" }
             .toList()
-        return when {
+        val found = when {
             names.contains("iptables") -> "iptables"
             names.contains("iptables-nft") -> "iptables-nft"
             else -> null
         }
+        cachedBinary = found
+        return found
     }
 
     fun isIPv4(value: String): Boolean {

@@ -1,5 +1,6 @@
 package com.yuqi.portal.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +47,8 @@ import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.StatusPill
 import com.yuqi.portal.ui.components.statusColors
+
+private const val GITHUB_URL = "https://github.com/H-9W/Data"
 
 @Composable
 fun SettingsScreen(
@@ -56,6 +63,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = statusColors()
+    val uriHandler = LocalUriHandler.current
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
@@ -88,14 +96,56 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                UpdateLine("门户页面重做，输入校验与状态提示更清晰")
-                UpdateLine("设备页新增接入时间（日期 + 时分秒）与在线时长")
-                UpdateLine("修复设备页无法真正移除设备的问题")
-                UpdateLine("80 端口劫持改用 REDIRECT，并新增 DNS 引导，修复不弹认证页")
-                UpdateLine("热点识别与设备发现优化，连接后更快出现在列表")
-                UpdateLine("修复连接热点后设备不显示、网页登录页不弹出的问题")
-                UpdateLine("设备名称显示「昵称 · 市场机型」，例如 小明 · 小米 15 Pro")
-                UpdateLine("认证成功后立即放行，修复提示无法连接网络、连上却上不了网")
+                UpdateLine("在线设备为 0 时，速率曲线归零，不再残留浮动")
+                UpdateLine("门户页面升级：打开更快、小屏与键盘适配更好")
+                UpdateLine("设置页新增 GitHub 仓库入口，可直接查看源码与更新")
+                UpdateLine("启动门户提速：先开放门户，再后台应用拦截规则")
+                UpdateLine("设备卡片支持两行名称，长机型名不再被截断")
+                UpdateLine("内置机型库覆盖 Android 10–17，显示小米/红米/一加等原厂名称")
+            }
+        }
+
+        item {
+            SectionCard {
+                Text(
+                    text = "开源地址",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "门户源码、版本记录与最新安装包都在 GitHub 上。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { runCatching { uriHandler.openUri(GITHUB_URL) } }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "H-9W/Data",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = GITHUB_URL,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "打开 GitHub 仓库",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 

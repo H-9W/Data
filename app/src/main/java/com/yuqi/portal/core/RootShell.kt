@@ -15,13 +15,20 @@ object RootShell {
     @Volatile
     private var cachedAvailable: Boolean? = null
 
+    @Volatile
+    private var cachedAt: Long = 0L
+
     fun isRootAvailable(refresh: Boolean = false): Boolean {
         if (!refresh) {
-            cachedAvailable?.let { return it }
+            cachedAvailable?.let { available ->
+                // 已授权可长期复用；未授权只缓存 8 秒，便于用户在启动后再授权
+                if (available || System.currentTimeMillis() - cachedAt < 8_000L) return available
+            }
         }
         val result = run("id", 4000)
         val available = result.exitCode == 0 && result.stdout.contains("uid=0")
         cachedAvailable = available
+        cachedAt = System.currentTimeMillis()
         return available
     }
 

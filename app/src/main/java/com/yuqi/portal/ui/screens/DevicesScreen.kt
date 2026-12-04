@@ -279,13 +279,13 @@ private fun DeviceCard(
     }
 
     SectionCard(modifier = Modifier.alpha(if (device.online) 1f else 0.65f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = displayTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
@@ -298,7 +298,14 @@ private fun DeviceCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
             StatusPill(label = statusLabel, color = statusColor)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             IconButton(onClick = onRename, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = Icons.Filled.Edit,

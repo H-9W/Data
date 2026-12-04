@@ -268,8 +268,9 @@ fun DashboardScreen(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 TrafficChart(
-                    down = state.downHistory,
-                    up = state.upHistory,
+                    // 在线设备为 0（或门户已停止）时强制归零，避免残留历史曲线继续「浮动」
+                    down = if (state.onlineCount == 0 || !state.running) state.downHistory.map { 0L } else state.downHistory,
+                    up = if (state.onlineCount == 0 || !state.running) state.upHistory.map { 0L } else state.upHistory,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

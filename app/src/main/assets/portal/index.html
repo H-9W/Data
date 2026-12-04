@@ -47,21 +47,23 @@
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { min-height: 100%; }
+  html { min-height: 100%; }
   body {
+    min-height: 100vh;
+    min-height: 100dvh;
     margin: 0;
     padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
     display: flex;
-    align-items: center;
-    justify-content: center;
     background:
       radial-gradient(1100px 560px at 50% -12%, var(--bg-2), transparent 72%),
       var(--bg);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
+    overflow-y: auto;
   }
-  .wrap { width: 100%; max-width: 430px; }
+  /* auto 外边距：内容超过一屏时从顶部开始滚动，而不是被 flex 居中裁掉 */
+  .wrap { width: 100%; max-width: 430px; margin: auto; }
   .card {
     background: var(--card);
     border: 1px solid var(--line);
@@ -290,7 +292,7 @@
 <script>
 (function () {
   var MODE = 'PASSWORD';
-  var VERSION = '1.0.2';
+  var VERSION = '1.0.3';
   var NAME_LIMIT = 20;
   var state = {
     busy: false,
@@ -492,8 +494,10 @@
       stopWaitTimer();
       state.pendingSince = 0;
       var name = result && result.name ? String(result.name) : '';
-      $('success-desc').textContent = name
-        ? '欢迎，' + name + '。现在可以关闭此页面。'
+      var model = result && result.model ? String(result.model) : '';
+      var who = name && model ? name + ' · ' + model : (name || model);
+      $('success-desc').textContent = who
+        ? '当前设备：' + who + '。现在可以关闭此页面。'
         : '现在可以关闭此页面。';
       view('success');
       return true;
@@ -688,6 +692,9 @@
 
   restoreName();
   updateCounter();
+  $('footer').textContent = '域启 · v' + VERSION + ' · 仅限已授权的访客使用';
+  // 先进表单再拉配置：即使 /api/config 较慢，页面也不会停在「读取配置」空白页
+  view('form');
 
   Promise.all([
     loadConfig(),

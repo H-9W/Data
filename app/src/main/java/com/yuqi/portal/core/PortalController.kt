@@ -98,11 +98,6 @@ class PortalController private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val settings = SettingsStore(appContext)
-
-    init {
-        // 先加载机型名称表，保证第一次门户请求就能显示「小米 15 Pro」而不是代号
-        runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
-    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _uiState = MutableStateFlow(UiState())
@@ -256,6 +251,7 @@ class PortalController private constructor(context: Context) {
                 .put("ip", remoteIp)
                 .put("mode", settings.authMode.name)
                 .put("gateway", hotspot?.gatewayIp ?: gateway)
+                .put("model", userAgents[remoteIp]?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }.orEmpty())
                 .put("since", session?.firstSeen ?: 0L)
                 .toString()
         }
@@ -290,6 +286,8 @@ class PortalController private constructor(context: Context) {
             initialized = true
         }
         scope.launch {
+            // 在 IO 线程加载 6000+ 条机型名称，避免主线程解析 JSON 造成启动卡顿
+            runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
             runCatching { detectEnvironment() }.onFailure { log("环境检测失败：${it.message}") }
             runCatching { startLoop() }.onFailure { log("轮询启动失败：${it.message}") }
         }
@@ -320,15 +318,12 @@ class PortalController private constructor(context: Context) {
         scope.launch {
             try {
                 log("开始启动门户")
-                detectEnvironment()
+                // 初始化时已完成环境检测；只有状态缺失时才重新检测，避免每次启动都跑一遍 su/dumpsys
+                if (hotspot == null || firewall == null) detectEnvironment()
 
                 val port = settings.portalPort
-                val detected = NetworkProbe.detectHotspot(settings.overrideIface, settings.overrideGateway)
-                hotspot = detected
-                iface = detected?.interfaceName ?: ""
-                gateway = detected?.gatewayIp ?: ""
+                val detected = hotspot
 
-                runCatching { firewall?.uninstall() }
                 firewallInstalled = false
                 redirectMode = "none"
 
@@ -351,10 +346,13 @@ class PortalController private constructor(context: Context) {
                 }
 
                 running = true
+                starting = false
                 synchronized(appliedAllows) { appliedAllows.clear() }
                 _uiState.update {
                     it.copy(
                         running = true,
+                        starting = false,
+                        scanning = false,
                         port = port,
                         hotspot = detected,
                         portalListening = true,
@@ -362,7 +360,13 @@ class PortalController private constructor(context: Context) {
                         dnsHijack = settings.dnsHijack
                     )
                 }
-                log("HTTP 门户已启动：0.0.0.0:$port（DNS 引导：${if (dnsStarted) "已启用" else "未启用"}）")
+                log("HTTP 门户已就绪：0.0.0.0:$port（DNS 引导：${if (dnsStarted) "已启用" else "未启用"}），正在后台应用拦截规则")
+
+                // 门户已经可以访问，先让界面进入「运行中」；iptables 规则继续在后台应用。
+                if (!running) {
+                    log("启动已被用户取消，跳过拦截规则安装")
+                    return@launch
+                }
 
                 val fw = firewall
                 if (detected == null) {
@@ -374,6 +378,13 @@ class PortalController private constructor(context: Context) {
                     }.getOrDefault(false)
                     firewallInstalled = installed
                     redirectMode = fw.redirectMode()
+                    if (!running) {
+                        log("启动过程中被停止，清理已安装的拦截规则")
+                        runCatching { fw.uninstall() }
+                        firewallInstalled = false
+                        redirectMode = "none"
+                        return@launch
+                    }
                     if (installed) {
                         log(
                             "准入规则已安装：${detected.interfaceName} ${detected.gatewayIp} -> $port，" +
@@ -438,7 +449,11 @@ class PortalController private constructor(context: Context) {
                         onlineCount = 0,
                         pendingCount = sessionManager.pendingCount(),
                         totalUpBps = 0,
-                        totalDownBps = 0
+                        totalDownBps = 0,
+                        totalUpBytes = 0,
+                        totalDownBytes = 0,
+                        upHistory = it.upHistory.map { 0L },
+                        downHistory = it.downHistory.map { 0L }
                     )
                 }
                 log("门户已停止")
@@ -695,7 +710,11 @@ class PortalController private constructor(context: Context) {
                     onlineCount = 0,
                     pendingCount = sessionManager.pendingCount(),
                     totalUpBps = 0,
-                    totalDownBps = 0
+                    totalDownBps = 0,
+                    totalUpBytes = 0,
+                    totalDownBytes = 0,
+                    upHistory = it.upHistory.map { 0L },
+                    downHistory = it.downHistory.map { 0L }
                 )
             }
             maybeRetryEnvironment()
@@ -854,7 +873,7 @@ class PortalController private constructor(context: Context) {
     private fun detectEnvironment(forceLog: Boolean = false) {
         lastEnvAttemptAt = System.currentTimeMillis()
         _uiState.update { it.copy(scanning = true) }
-        val root = RootShell.isRootAvailable(refresh = true)
+        val root = RootShell.isRootAvailable()
         val binary = if (root) NetworkProbe.detectIptablesBinary() else null
         iptablesBinary = binary ?: ""
         val newFirewall = if (binary != null) FirewallGate(binary) else null
