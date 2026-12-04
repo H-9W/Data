@@ -21,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ fun SettingsScreen(
     onSetPassword: (String) -> Boolean,
     onSaveOverrides: (String?, String?) -> Unit,
     onAutoDetect: () -> Unit,
+    onDnsHijack: (Boolean) -> Unit,
     onClearApprovals: () -> Unit,
     onStopPortal: () -> Unit,
     modifier: Modifier = Modifier
@@ -86,9 +88,14 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                UpdateLine("修复了部分情况下应用闪退的问题")
-                UpdateLine("让热点连接更安全、更稳定")
-                UpdateLine("优化了一些使用细节")
+                UpdateLine("门户页面重做，输入校验与状态提示更清晰")
+                UpdateLine("设备页新增接入时间（日期 + 时分秒）与在线时长")
+                UpdateLine("修复设备页无法真正移除设备的问题")
+                UpdateLine("80 端口劫持改用 REDIRECT，并新增 DNS 引导，修复不弹认证页")
+                UpdateLine("热点识别与设备发现优化，连接后更快出现在列表")
+                UpdateLine("修复连接热点后设备不显示、网页登录页不弹出的问题")
+                UpdateLine("设备名称显示「昵称 · 市场机型」，例如 小明 · 小米 15 Pro")
+                UpdateLine("认证成功后立即放行，修复提示无法连接网络、连上却上不了网")
             }
         }
 
@@ -120,6 +127,41 @@ fun SettingsScreen(
                         "访客提交申请后，需在本页设备列表中放行。"
                     },
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "DNS 引导（推荐）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "未认证设备的 DNS 指向本机。热点没有上游网络时，系统仍能完成门户探测并弹出认证页。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = state.dnsHijack,
+                        onCheckedChange = onDnsHijack
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = when {
+                        !state.dnsHijack -> "已关闭：弱网环境下访客可能收不到「登录网络」提示，需要手动打开门户地址。"
+                        state.dnsReady -> "运行中：已放行设备的 DNS 会自动绕过引导，不影响正常上网。"
+                        else -> "门户启动后自动生效；显示未运行时请检查端口 15353 是否被占用。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -257,9 +299,9 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 UsageLine("1", "需在 Magisk / KernelSU 中授予本应用 root 权限。")
                 UsageLine("2", "在系统设置中手动开启个人热点，门户会读取热点接口与网关。")
-                UsageLine("3", "访客连接热点后等待系统「登录网络」弹窗，或手动打开门户地址。")
-                UsageLine("4", "无 root 时自动弹窗与设备统计不可用，仅可手动访问门户。")
-                UsageLine("5", "HTTPS / 私有 DNS 可能绕过门户，属正常限制。")
+                UsageLine("3", "访客连接热点后系统会自动弹出认证页；未弹出时可让对方手动打开仪表盘上的门户地址。")
+                UsageLine("4", "不弹认证页排查：确认 root → 仪表盘「门户自检」→ 让对方关闭私有 DNS / VPN 后重连。")
+                UsageLine("5", "无 root 时自动弹窗与拦截不可用，设备统计也可能不完整。")
             }
         }
 

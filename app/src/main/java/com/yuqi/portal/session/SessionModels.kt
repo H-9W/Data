@@ -10,5 +10,7 @@ data class DeviceSession(
     var name: String,
     var status: SessionStatus,
     var lastSeen: Long,
-    var rejectedAt: Long = 0L
+    var rejectedAt: Long = 0L,
+    /** 会话首次创建时间，用于设备页展示「接入时间」。 */
+    var firstSeen: Long = 0L
 )

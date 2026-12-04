@@ -15,6 +15,7 @@ data class UiState(
     val port: Int = 8080,
     val authMode: AuthMode = AuthMode.PASSWORD,
     val hasCustomPassword: Boolean = false,
+    val dnsHijack: Boolean = true,
     val devices: List<DeviceSnapshot> = emptyList(),
     val onlineCount: Int = 0,
     val pendingCount: Int = 0,
@@ -27,16 +28,36 @@ data class UiState(
     val logs: List<String> = emptyList(),
     val message: String? = null,
     val overrideIface: String = "",
-    val overrideGateway: String = ""
+    val overrideGateway: String = "",
+    val detectionSource: String = "",
+    val detectionCandidates: List<String> = emptyList(),
+    val portalListening: Boolean = false,
+    val firewallInstalled: Boolean = false,
+    val redirectMode: String = "none",
+    val dnsReady: Boolean = false,
+    val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
+    val deviceCount: Int get() = devices.size
 }
 
 data class DeviceSnapshot(
-    val mac: String, val ip: String, val name: String,
+    val mac: String,
+    val ip: String,
+    val name: String,
     val model: String = "",
-    val status: SessionStatus?, val online: Boolean,
-    val upBps: Long, val downBps: Long,
-    val totalUp: Long, val totalDown: Long,
-    val upHistory: List<Long>, val downHistory: List<Long>
+    val status: SessionStatus?,
+    val online: Boolean,
+    val upBps: Long,
+    val downBps: Long,
+    val totalUp: Long,
+    val totalDown: Long,
+    val upHistory: List<Long>,
+    val downHistory: List<Long>,
+    /** 首次在本热点被发现的时间。 */
+    val firstSeen: Long = 0L,
+    /** 本次连续在线开始的时间。 */
+    val onlineSince: Long = 0L,
+    /** 最后一次在线的时间。 */
+    val lastSeen: Long = 0L
 )

@@ -141,6 +141,7 @@ private fun PortalApp(controller: PortalController) {
                     onStart = { PortalService.start(context) },
                     onStop = { PortalService.stop(context) },
                     onRefresh = controller::refreshEnvironment,
+                    onDiagnose = controller::diagnose,
                     modifier = contentModifier
                 )
 
@@ -149,7 +150,9 @@ private fun PortalApp(controller: PortalController) {
                     onApprove = controller::approve,
                     onReject = controller::reject,
                     onDisconnect = controller::disconnect,
+                    onRemove = { controller.removeDevice(it) },
                     onRename = controller::renameDevice,
+                    onClearOffline = controller::clearOfflineDevices,
                     modifier = contentModifier
                 )
 
@@ -164,6 +167,7 @@ private fun PortalApp(controller: PortalController) {
                         controller.updateOverrides(null, null)
                         controller.refreshEnvironment()
                     },
+                    onDnsHijack = controller::setDnsHijack,
                     onClearApprovals = controller::clearApprovals,
                     onStopPortal = { PortalService.stop(context) },
                     modifier = contentModifier

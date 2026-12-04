@@ -105,6 +105,45 @@ class IptablesParserTest {
     }
 
     @Test
+    fun parseArpTable_keepsOnlyCompleteEntries() {
+        val raw = """
+            IP address       HW type     Flags       HW address            Mask     Device
+            192.168.43.5     0x1         0x2         aa:bb:cc:dd:ee:ff     *        ap0
+            192.168.43.6     0x1         0x0         00:00:00:00:00:00     *        ap0
+            192.168.43.7     0x1         0x2         11:22:33:44:55:66     *        ap0
+        """.trimIndent()
+
+        val result = IptablesParser.parseArpTable(raw)
+
+        assertEquals(2, result.size)
+        assertEquals("192.168.43.5", result[0].ip)
+        assertEquals("ap0", result[0].device)
+        assertEquals("192.168.43.7", result[1].ip)
+    }
+
+    @Test
+    fun parseNeighbors_toleratesTrailingUsedField() {
+        val raw = "192.168.43.7 dev ap0 lladdr aa:bb:cc:dd:ee:07 STALE used 12/34/56"
+
+        val result = IptablesParser.parseNeighbors(raw)
+
+        assertEquals(1, result.size)
+        assertEquals("192.168.43.7", result.single().ip)
+        assertEquals("aa:bb:cc:dd:ee:07", result.single().mac)
+    }
+
+    @Test
+    fun parseDeviceModel_detectsIosAndDesktop() {
+        val iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) " +
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+        val windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "Chrome/120.0.0.0 Safari/537.36"
+
+        assertEquals("iPhone", PortalController.parseDeviceModel(iphone))
+        assertEquals("Windows PC", PortalController.parseDeviceModel(windows))
+    }
+
+    @Test
     fun parseChainBytes_sumsBySourceAndSkipsZeroAddress() {
         val raw = """
             Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)

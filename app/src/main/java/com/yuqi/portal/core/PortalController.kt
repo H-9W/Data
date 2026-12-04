@@ -1,9 +1,11 @@
 package com.yuqi.portal.core
 
 import android.content.Context
+import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.firewall.FirewallGate
 import com.yuqi.portal.monitor.ClientMonitor
 import com.yuqi.portal.monitor.MonitorSnapshot
+import com.yuqi.portal.server.PortalDnsServer
 import com.yuqi.portal.server.PortalHandler
 import com.yuqi.portal.server.PortalServer
 import com.yuqi.portal.session.AuthMode
@@ -45,27 +47,62 @@ class PortalController private constructor(context: Context) {
         private const val HISTORY_SIZE = 60
         private const val LOG_LIMIT = 100
         private const val HOTSPOT_GRACE_MS = 15_000L
+        private const val RULE_CHECK_TICKS = 8
+        private const val LOGIN_WINDOW_MS = 60_000L
+        private const val LOGIN_MAX_ATTEMPTS = 8
+        private const val PROBE_LOG_INTERVAL_MS = 15_000L
+        private const val NAME_LIMIT = 20
 
         private val LANGUAGE_TAG = Regex("^[a-z]{2}(-[A-Z]{2})?$")
-        private val GENERIC_MODELS = setOf("K", "U", "W", "WV", "MOBILE", "TABLET", "LINUX", "ANDROID")
+        private val GENERIC_MODELS = setOf(
+            "K", "U", "W", "WV", "MOBILE", "TABLET", "LINUX", "ANDROID",
+            "BUILD", "WV", "SAFARI", "CHROME", "VERSION"
+        )
 
-        /** 从浏览器 UA 中提取真实设备型号，例如 `Android 14; 23127PN0CC Build/...`。 */
+        /**
+         * 从浏览器 UA 中提取真实设备名称。
+         * Android 一般能拿到型号（如 `23127PN0CC` / `MI 8`）；
+         * iOS 的 Safari UA 不含具体机型，只能识别到 iPhone / iPad 这一级。
+         */
         fun parseDeviceModel(userAgent: String): String? {
-            val inside = Regex("\\(([^)]*)\\)").find(userAgent)?.groupValues?.get(1) ?: return null
-            val cleaned = inside.split(';')
-                .map { it.replace(Regex("\\s+Build/.*$"), "").trim() }
-                .filter { it.isNotEmpty() }
-            val androidIdx = cleaned.indexOfFirst { it.startsWith("Android", ignoreCase = true) }
-            val candidates = if (androidIdx >= 0) cleaned.drop(androidIdx + 1) else cleaned
-            val model = candidates.firstOrNull {
-                !LANGUAGE_TAG.matches(it) && it.uppercase(Locale.US) !in GENERIC_MODELS
-            } ?: return null
-            return model.take(32)
+            val ua = userAgent
+            // iOS / iPadOS：UA 里没有「16 Pro」这类机型信息，只能到设备族
+            if (Regex("\\biPhone\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPhone"
+            if (Regex("\\biPad\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPad"
+            if (Regex("\\biPod\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPod"
+
+            val android = Regex("\\(([^)]*Android[^)]*)\\)", RegexOption.IGNORE_CASE)
+                .find(ua)?.groupValues?.get(1)
+            if (android != null) {
+                val cleaned = android.split(';')
+                    .map { it.replace(Regex("\\s+Build/.*$"), "").trim() }
+                    .filter { it.isNotEmpty() }
+                val androidIdx = cleaned.indexOfFirst { it.startsWith("Android", ignoreCase = true) }
+                val candidates = if (androidIdx >= 0) cleaned.drop(androidIdx + 1) else cleaned
+                val model = candidates.firstOrNull {
+                    !LANGUAGE_TAG.matches(it) && it.uppercase(Locale.US) !in GENERIC_MODELS &&
+                        !it.startsWith("wv", ignoreCase = true)
+                } ?: return null
+                return model.take(32)
+            }
+
+            if (ua.contains("Windows NT", ignoreCase = true)) return "Windows PC"
+            // iPadOS 13+ 的 Safari 会伪装成 Macintosh，带 Mobile 标记才判定为 iPad
+            if (ua.contains("Macintosh", ignoreCase = true)) {
+                return if (ua.contains("Mobile/", ignoreCase = true)) "iPad" else "Mac"
+            }
+            if (ua.contains("Linux", ignoreCase = true)) return "Linux PC"
+            return null
         }
     }
 
     private val appContext = context.applicationContext
     private val settings = SettingsStore(appContext)
+
+    init {
+        // 先加载机型名称表，保证第一次门户请求就能显示「小米 15 Pro」而不是代号
+        runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _uiState = MutableStateFlow(UiState())
@@ -84,8 +121,14 @@ class PortalController private constructor(context: Context) {
 
     @Volatile
     private var firewall: FirewallGate? = null
+
+    @Volatile
     private var hotspot: HotspotInfo? = null
+
+    @Volatile
     private var iface: String = ""
+
+    @Volatile
     private var gateway: String = ""
     private var iptablesBinary: String = ""
 
@@ -106,13 +149,31 @@ class PortalController private constructor(context: Context) {
 
     private var loopJob: Job? = null
     private var portalServer: PortalServer? = null
+    private var dnsServer: PortalDnsServer? = null
+
+    @Volatile
+    private var firewallInstalled = false
+
+    @Volatile
+    private var redirectMode = "none"
+
+    private var ruleCheckTick = 0
+    private var lastProbeLogAt = 0L
+
+    private data class LoginAttempt(var count: Int, var windowAt: Long)
+
+    private val loginAttempts = ConcurrentHashMap<String, LoginAttempt>()
 
     private val sessionManager = SessionManager(
         settings,
         onApproved = { mac, ip, _ ->
             scope.launch {
                 val ok = runCatching { firewall?.allow(ip) == true }.getOrDefault(false)
-                if (ok) synchronized(appliedAllows) { appliedAllows[mac] = ip }
+                if (ok) {
+                    synchronized(appliedAllows) { appliedAllows[mac] = ip }
+                } else {
+                    log("审批通过但防火墙放行失败：$ip")
+                }
             }
         },
         onRevoked = { ip ->
@@ -135,42 +196,90 @@ class PortalController private constructor(context: Context) {
     private val portalHandler = object : PortalHandler {
         override fun portalHtml(): String = ""
 
+        override fun gatewayIp(): String = hotspot?.gatewayIp ?: gateway
+
+        override fun portalPort(): Int = _uiState.value.port
+
         override fun configJson(remoteIp: String): String {
             val gw = hotspot?.gatewayIp ?: gateway
             return JSONObject()
                 .put("mode", settings.authMode.name)
                 .put("gateway", gw)
                 .put("port", _uiState.value.port)
+                .put("version", BuildConfig.VERSION_NAME)
+                .put("ip", remoteIp)
+                .put("dns", dnsServer?.isRunning == true)
                 .toString()
         }
 
         override fun login(remoteIp: String, name: String, password: String): String {
+            if (isLoginLocked(remoteIp)) {
+                return outcomeJson(AuthOutcome.Err("尝试过于频繁，请 1 分钟后再试"))
+            }
+            // 设备重新发起认证，说明仍有访客在用；解除「已移除」的隐藏状态
+            monitor.reveal(remoteIp)
             val key = keyForIp(remoteIp)
-            val outcome = sessionManager.authenticate(remoteIp, key, name.trim(), password)
+            val outcome = sessionManager.authenticate(
+                remoteIp, key, name.trim().take(NAME_LIMIT).ifBlank { "访客" }, password
+            )
+            if (outcome is AuthOutcome.Err) noteLoginFailure(remoteIp) else loginAttempts.remove(remoteIp)
+            // 认证成功后立刻放行，不能等下一轮 2 秒轮询：
+            // 系统会在门户返回后马上复检网络，晚一步就会被判定成「无法连接该网络」。
+            if (outcome is AuthOutcome.Ok) {
+                val allowed = runCatching { firewall?.allow(remoteIp) == true }.getOrDefault(false)
+                if (allowed) {
+                    synchronized(appliedAllows) { appliedAllows[key] = remoteIp }
+                } else {
+                    log("认证成功但防火墙放行失败：$remoteIp（请检查 root 与 iptables）")
+                }
+            }
             return outcomeJson(outcome)
         }
 
         override fun requestAccess(remoteIp: String, name: String): String {
+            val displayName = name.trim().take(NAME_LIMIT)
+            if (displayName.length !in 1..NAME_LIMIT) {
+                return outcomeJson(AuthOutcome.Err("请填写 1-$NAME_LIMIT 个字符的昵称"))
+            }
+            monitor.reveal(remoteIp)
             val key = keyForIp(remoteIp)
-            val outcome = sessionManager.requestAccess(remoteIp, key, name.trim())
+            val outcome = sessionManager.requestAccess(remoteIp, key, displayName)
             return outcomeJson(outcome)
         }
 
         override fun statusJson(remoteIp: String): String {
             val (status, name) = currentStatus(remoteIp)
-            return JSONObject().put("status", status).put("name", name).toString()
+            val session = sessionManager.all().firstOrNull { it.ip == remoteIp }
+            return JSONObject()
+                .put("status", status)
+                .put("name", name)
+                .put("ip", remoteIp)
+                .put("mode", settings.authMode.name)
+                .put("gateway", hotspot?.gatewayIp ?: gateway)
+                .put("since", session?.firstSeen ?: 0L)
+                .toString()
         }
 
         override fun isApproved(remoteIp: String): Boolean = currentStatus(remoteIp).first == "APPROVED"
 
         override fun onRequest(remoteIp: String, path: String) {
-            log("请求 $remoteIp $path")
+            // 门户请求本身即「设备在线」的最可靠证据，先登记再谈 ARP
+            monitor.noteIp(remoteIp)
+            val now = System.currentTimeMillis()
+            if (path.startsWith("/api/") || path == "/portal" || path == "/portal/") {
+                log("请求 $remoteIp $path")
+            } else if (now - lastProbeLogAt > PROBE_LOG_INTERVAL_MS) {
+                lastProbeLogAt = now
+                log("门户探测 $remoteIp $path")
+            }
         }
 
         override fun onUserAgent(remoteIp: String, userAgent: String) {
             val model = parseDeviceModel(userAgent) ?: return
             val previous = userAgents.put(remoteIp, model)
-            if (previous != model) log("识别设备型号：$remoteIp → $model")
+            if (previous != model) {
+                log("识别设备型号：$remoteIp → ${com.yuqi.portal.util.DeviceModelCatalog.display(model)}")
+            }
         }
     }
 
@@ -220,6 +329,8 @@ class PortalController private constructor(context: Context) {
                 gateway = detected?.gatewayIp ?: ""
 
                 runCatching { firewall?.uninstall() }
+                firewallInstalled = false
+                redirectMode = "none"
 
                 val server = PortalServer(appContext, portalHandler)
                 if (!server.start(port)) {
@@ -228,23 +339,52 @@ class PortalController private constructor(context: Context) {
                     return@launch
                 }
                 portalServer = server
+
+                // DNS 引导：未认证设备的 53 端口会被防火墙重定向到内置应答器，
+                // 保证「连上热点但上游没网」时系统仍能完成门户探测。
+                runCatching { dnsServer?.stop() }
+                val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway })
+                val dnsStarted = settings.dnsHijack && dns.start()
+                dnsServer = dns
+                if (settings.dnsHijack && !dnsStarted) {
+                    log("内置 DNS 启动失败（端口 ${PortalDnsServer.DEFAULT_PORT} 被占用），自动弹窗可能受上游 DNS 影响")
+                }
+
                 running = true
                 synchronized(appliedAllows) { appliedAllows.clear() }
-                _uiState.update { it.copy(running = true, port = port, hotspot = detected) }
-                log("HTTP 门户已启动：0.0.0.0:$port")
+                _uiState.update {
+                    it.copy(
+                        running = true,
+                        port = port,
+                        hotspot = detected,
+                        portalListening = true,
+                        dnsReady = dnsStarted,
+                        dnsHijack = settings.dnsHijack
+                    )
+                }
+                log("HTTP 门户已启动：0.0.0.0:$port（DNS 引导：${if (dnsStarted) "已启用" else "未启用"}）")
 
                 val fw = firewall
                 if (detected == null) {
                     setMessage("门户已启动，但未检测到热点，请开启个人热点")
                 } else if (fw != null && RootShell.isRootAvailable()) {
+                    val dnsPort = if (dnsStarted) PortalDnsServer.DEFAULT_PORT else 0
                     val installed = runCatching {
-                        fw.install(detected.interfaceName, detected.gatewayIp, port)
+                        fw.install(detected.interfaceName, detected.gatewayIp, port, dnsPort)
                     }.getOrDefault(false)
+                    firewallInstalled = installed
+                    redirectMode = fw.redirectMode()
                     if (installed) {
-                        log("iptables 规则已安装：${detected.interfaceName} ${detected.gatewayIp} -> $port")
+                        log(
+                            "准入规则已安装：${detected.interfaceName} ${detected.gatewayIp} -> $port，" +
+                                "劫持=${fw.redirectMode()}，DNS=${if (fw.isDnsRedirected()) "已引导" else "未引导"}"
+                        )
+                        if (fw.redirectMode() == "none") {
+                            setMessage("80 端口劫持未生效，自动弹窗可能不可用，请让访客手动打开门户地址")
+                        }
                     } else {
-                        log("iptables 规则安装失败")
-                        setMessage("iptables 规则安装失败，自动弹窗可能不可用")
+                        log("准入规则安装失败：请检查 root 授权与内核 iptables nat 支持")
+                        setMessage("准入规则安装失败，自动弹窗与拦截不可用")
                     }
                 } else {
                     val url = "http://${detected.gatewayIp}:$port/portal"
@@ -257,7 +397,10 @@ class PortalController private constructor(context: Context) {
                 running = false
                 runCatching { portalServer?.stop() }
                 portalServer = null
-                _uiState.update { it.copy(running = false) }
+                runCatching { dnsServer?.stop() }
+                dnsServer = null
+                firewallInstalled = false
+                _uiState.update { it.copy(running = false, portalListening = false, dnsReady = false) }
             } finally {
                 starting = false
                 _uiState.update { it.copy(starting = false, scanning = false) }
@@ -275,14 +418,22 @@ class PortalController private constructor(context: Context) {
                 running = false
                 runCatching { portalServer?.stop() }
                 portalServer = null
+                runCatching { dnsServer?.stop() }
+                dnsServer = null
                 log("正在停止门户")
                 runCatching { firewall?.uninstall() }
+                firewallInstalled = false
+                redirectMode = "none"
                 synchronized(appliedAllows) { appliedAllows.clear() }
                 monitor.reset()
                 _uiState.update {
                     it.copy(
                         running = false,
                         starting = false,
+                        portalListening = false,
+                        dnsReady = false,
+                        firewallInstalled = false,
+                        redirectMode = "none",
                         devices = emptyList(),
                         onlineCount = 0,
                         pendingCount = sessionManager.pendingCount(),
@@ -293,7 +444,7 @@ class PortalController private constructor(context: Context) {
                 log("门户已停止")
             }.onFailure {
                 log("停止门户异常：${it.message}")
-                _uiState.update { it.copy(running = false, starting = false) }
+                _uiState.update { it.copy(running = false, starting = false, portalListening = false) }
             }
         }
     }
@@ -320,6 +471,102 @@ class PortalController private constructor(context: Context) {
         sessionManager.disconnect(mac)
         log("已断开 $mac")
         refreshNow()
+    }
+
+    /**
+     * 彻底移除设备：删除会话与授权记录、撤销防火墙放行，并在设备断线前保持隐藏。
+     * 这样「删除」不会在下一轮轮询时又被 ARP / 共享列表重新加回来。
+     */
+    fun removeDevice(mac: String, quiet: Boolean = false) {
+        if (mac.isBlank()) return
+        val snapshot = _uiState.value.devices.firstOrNull { it.mac == mac }
+        val ip = sessionManager.remove(mac)
+            ?: snapshot?.ip?.takeIf { it.isNotBlank() }
+            ?: mac.removePrefix("ip:").takeIf { it != mac }
+            ?: ""
+        settings.setDeviceAlias(mac, null)
+        settings.removeApproved(mac)
+        if (ip.isNotBlank()) {
+            monitor.hide(mac, ip)
+            scope.launch { runCatching { firewall?.revoke(ip) } }
+        }
+        synchronized(appliedAllows) { appliedAllows.remove(mac) }
+        if (!quiet) {
+            log("已移除设备 $mac${if (ip.isNotBlank()) "（$ip）" else ""}；设备重新认证后会再次出现")
+            refreshNow()
+        }
+    }
+
+    /** 清理当前所有离线设备，减少列表噪音。 */
+    fun clearOfflineDevices() {
+        val offline = _uiState.value.devices.filter { !it.online }
+        if (offline.isEmpty()) {
+            setMessage("当前没有离线设备需要清理")
+            return
+        }
+        offline.forEach { removeDevice(it.mac, quiet = true) }
+        log("已清理 ${offline.size} 台离线设备")
+        refreshNow()
+    }
+
+    /** 开启 / 关闭 DNS 引导（未认证设备的 DNS 重定向到内置应答器）。 */
+    fun setDnsHijack(enabled: Boolean) {
+        settings.dnsHijack = enabled
+        _uiState.update { it.copy(dnsHijack = enabled) }
+        log("DNS 引导${if (enabled) "已开启" else "已关闭"}")
+        scope.launch {
+            if (enabled) {
+                if (dnsServer?.isRunning != true) {
+                    val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway })
+                    val started = running && dns.start()
+                    dnsServer = dns
+                    _uiState.update { it.copy(dnsReady = started) }
+                }
+            } else {
+                runCatching { dnsServer?.stop() }
+                dnsServer = null
+                _uiState.update { it.copy(dnsReady = false) }
+            }
+            if (running) {
+                reinstallRules()
+                refreshNow()
+            }
+        }
+    }
+
+    /** 一键诊断：把门户、热点、劫持规则与 DNS 的实际状态写进日志。 */
+    fun diagnose() {
+        scope.launch {
+            runCatching {
+                val detection = NetworkProbe.detect(settings.overrideIface, settings.overrideGateway)
+                detectEnvironment()
+                val fw = firewall
+                val installed = runCatching { fw?.isInstalled() == true }.getOrDefault(false)
+                val redirect = fw?.redirectMode() ?: "none"
+                val server = portalServer?.isRunning == true
+                val dns = dnsServer?.isRunning == true
+                val dnsRule = fw?.isDnsRedirected() == true
+                val hotspotText = detection.hotspot?.let {
+                    "${it.interfaceName} ${it.gatewayIp}/${it.prefixLength}"
+                } ?: "未检测到"
+                log(
+                    "诊断：root=${if (RootShell.isRootAvailable()) "已授权" else "未授权"}，" +
+                        "热点=$hotspotText（${detection.source}），" +
+                        "门户=${if (server) "运行中" else "未运行"}，80劫持=$redirect，" +
+                        "准入规则=${if (installed) "已安装" else "未安装"}，" +
+                        "DNS应答=${if (dns) "运行中" else "未运行"}，DNS规则=${if (dnsRule) "已引导" else "未引导"}"
+                )
+                val hint = when {
+                    detection.hotspot == null -> "请先在系统设置中开启个人热点"
+                    !RootShell.isRootAvailable() -> "未授权 root，自动弹窗与拦截不可用，请让访客手动访问门户地址"
+                    redirect == "none" -> "80 端口劫持未生效，请检查 root / iptables nat 支持"
+                    !server -> "门户 HTTP 服务未运行，请重新启动门户"
+                    !dns -> "DNS 引导未启用，弱网环境可能不弹认证页"
+                    else -> "各环节已就绪；若仍不弹窗，请让访客手动打开门户地址或切换私有 DNS"
+                }
+                setMessage("诊断完成：$hint")
+            }.onFailure { setMessage("诊断失败：${it.message ?: "未知错误"}") }
+        }
     }
 
     /** 管理员为设备设置自定义名称，按 MAC 持久化。 */
@@ -380,7 +627,10 @@ class PortalController private constructor(context: Context) {
         starting = false
         runCatching { portalServer?.stop() }
         portalServer = null
-        _uiState.update { it.copy(running = false) }
+        runCatching { dnsServer?.stop() }
+        dnsServer = null
+        firewallInstalled = false
+        _uiState.update { it.copy(running = false, portalListening = false, dnsReady = false) }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             runCatching { firewall?.uninstall() }
         }
@@ -439,6 +689,8 @@ class PortalController private constructor(context: Context) {
                     scanning = false,
                     starting = starting,
                     running = running,
+                    detectionSource = detection.source,
+                    detectionCandidates = detection.candidates,
                     devices = emptyList(),
                     onlineCount = 0,
                     pendingCount = sessionManager.pendingCount(),
@@ -463,12 +715,30 @@ class PortalController private constructor(context: Context) {
             log("热点网络变化，重新安装拦截规则")
             reinstallRules()
         }
-        // 门户先于热点启动、或首次安装失败时，持续重试直到规则生效
-        if (running && fw != null && !fw.isInstalled()) {
-            reinstallRules()
-        }
         iface = detected.interfaceName
         maybeRetryEnvironment()
+
+        // 规则 / 门户服务每 16 秒自检一次，避免每 2 秒调用 iptables 造成 su 争用
+        ruleCheckTick++
+        if (ruleCheckTick >= RULE_CHECK_TICKS) {
+            ruleCheckTick = 0
+            if (running && fw != null) {
+                val alive = runCatching { fw.isInstalled() }.getOrDefault(false)
+                firewallInstalled = alive
+                if (!alive) {
+                    log("准入规则丢失，重新安装")
+                    reinstallRules()
+                }
+            }
+            if (running && portalServer?.isRunning != true) {
+                log("HTTP 门户服务异常停止，正在重新启动")
+                val restart = PortalServer(appContext, portalHandler)
+                if (restart.start(settings.portalPort)) {
+                    portalServer = restart
+                    log("HTTP 门户已恢复：0.0.0.0:${settings.portalPort}")
+                }
+            }
+        }
 
         // 即使门户未启动也展示热点内的设备，只是不读取防火墙计数
         val snapshot: MonitorSnapshot = monitor.sample(detected, if (running) fw else null)
@@ -491,7 +761,10 @@ class PortalController private constructor(context: Context) {
                 totalUp = sample.totalUp,
                 totalDown = sample.totalDown,
                 upHistory = sample.upHistory,
-                downHistory = sample.downHistory
+                downHistory = sample.downHistory,
+                firstSeen = sample.firstSeen,
+                onlineSince = sample.onlineSince,
+                lastSeen = sample.lastSeen
             )
         }
 
@@ -499,19 +772,23 @@ class PortalController private constructor(context: Context) {
         for (session in sessionManager.all()) {
             if (devices.containsKey(session.mac)) continue
             val identity = displayIdentityFor(session)
+            val online = session.ip.isNotBlank() && session.ip in onlineIps
             devices[session.mac] = DeviceSnapshot(
                 mac = session.mac,
                 ip = session.ip,
                 name = identity.first,
                 model = identity.second,
                 status = session.status,
-                online = session.ip.isNotBlank() && session.ip in onlineIps,
+                online = online,
                 upBps = 0,
                 downBps = 0,
                 totalUp = 0,
                 totalDown = 0,
                 upHistory = List(HISTORY_SIZE) { 0L },
-                downHistory = List(HISTORY_SIZE) { 0L }
+                downHistory = List(HISTORY_SIZE) { 0L },
+                firstSeen = session.firstSeen,
+                onlineSince = if (online) session.firstSeen else 0L,
+                lastSeen = session.lastSeen
             )
         }
 
@@ -530,6 +807,14 @@ class PortalController private constructor(context: Context) {
                 hasCustomPassword = settings.hasCustomPassword,
                 iptablesReady = fw != null,
                 iptablesBinary = iptablesBinary,
+                detectionSource = detection.source,
+                detectionCandidates = detection.candidates,
+                dnsHijack = settings.dnsHijack,
+                portalListening = running && portalServer?.isRunning == true,
+                firewallInstalled = firewallInstalled,
+                redirectMode = redirectMode,
+                dnsReady = dnsServer?.isRunning == true,
+                lastSampleAt = now,
                 devices = devices.values.toList(),
                 onlineCount = devices.values.count { device -> device.online },
                 pendingCount = sessionManager.pendingCount(),
@@ -546,7 +831,9 @@ class PortalController private constructor(context: Context) {
     /** 返回「显示名称 to 设备型号」：别名 > 访客昵称 > UA 型号，型号在界面单独展示。 */
     private fun displayIdentityFor(session: DeviceSession): Pair<String, String> {
         val alias = settings.deviceAlias(session.mac)?.takeIf { it.isNotBlank() }
-        val real = userAgents[session.ip]?.takeIf { it.isNotBlank() }
+        val real = userAgents[session.ip]
+            ?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
+            ?.takeIf { it.isNotBlank() }
         val fallback = "设备-" + session.mac.replace(":", "").takeLast(4).uppercase(Locale.US)
         val display = alias
             ?: session.name.takeIf { it.isNotBlank() }
@@ -614,6 +901,13 @@ class PortalController private constructor(context: Context) {
                 starting = starting,
                 iptablesReady = binary != null,
                 iptablesBinary = binary ?: "",
+                detectionSource = detection.source,
+                detectionCandidates = detection.candidates,
+                dnsHijack = settings.dnsHijack,
+                portalListening = portalServer?.isRunning == true,
+                dnsReady = dnsServer?.isRunning == true,
+                firewallInstalled = firewallInstalled,
+                redirectMode = redirectMode,
                 port = settings.portalPort,
                 authMode = settings.authMode,
                 hasCustomPassword = settings.hasCustomPassword,
@@ -628,8 +922,16 @@ class PortalController private constructor(context: Context) {
         val detected = hotspot ?: return
         if (!running) return
         runCatching { fw.uninstall() }
-        runCatching { fw.install(detected.interfaceName, detected.gatewayIp, settings.portalPort) }
+        firewallInstalled = false
+        val dnsPort = if (settings.dnsHijack && dnsServer?.isRunning == true) PortalDnsServer.DEFAULT_PORT else 0
+        firewallInstalled = runCatching {
+            fw.install(detected.interfaceName, detected.gatewayIp, settings.portalPort, dnsPort)
+        }.getOrDefault(false)
+        redirectMode = fw.redirectMode()
         synchronized(appliedAllows) { appliedAllows.clear() }
+        log(
+            "准入规则已重建：80劫持=$redirectMode，DNS=${if (fw.isDnsRedirected()) "已引导" else "未引导"}"
+        )
     }
 
     /** 将已放行会话同步到防火墙，处理 IP 变化与撤销。 */
@@ -675,8 +977,12 @@ class PortalController private constructor(context: Context) {
         if (session != null && session.status == SessionStatus.APPROVED) {
             return "APPROVED" to session.name
         }
-        val key = session?.mac ?: keyForIp(remoteIp)
-        if (sessionManager.isApproved(key)) return "APPROVED" to (session?.name ?: "")
+        // 设备换了 IP、轮询还没刷新时，用缓存 MAC 认出「已放行」，避免探测请求被再次劫持
+        val key = session?.mac ?: runCatching { monitor.cachedMac(remoteIp) }.getOrNull() ?: keyForIp(remoteIp)
+        if (sessionManager.isApproved(key)) {
+            val name = session?.name ?: sessionManager.all().firstOrNull { it.mac == key }?.name.orEmpty()
+            return "APPROVED" to name
+        }
         return when (session?.status) {
             SessionStatus.PENDING -> "PENDING" to session.name
             SessionStatus.REJECTED -> "REJECTED" to session.name
@@ -685,8 +991,29 @@ class PortalController private constructor(context: Context) {
     }
 
     private fun keyForIp(ip: String): String {
-        val mac = runCatching { monitor.resolveMac(ip) }.getOrNull()
+        // 只读缓存，避免每个门户请求都拉起一次 su；缓存缺失时先用 IP 作为临时键，
+        // 后续采样拿到 MAC 后会由 SessionManager 自动迁移。
+        val mac = runCatching { monitor.cachedMac(ip) }.getOrNull()
         return if (mac.isNullOrBlank()) "ip:$ip" else mac.lowercase(Locale.US)
+    }
+
+    private fun isLoginLocked(ip: String): Boolean {
+        val attempt = loginAttempts[ip] ?: return false
+        if (System.currentTimeMillis() - attempt.windowAt > LOGIN_WINDOW_MS) {
+            loginAttempts.remove(ip)
+            return false
+        }
+        return attempt.count >= LOGIN_MAX_ATTEMPTS
+    }
+
+    private fun noteLoginFailure(ip: String) {
+        val now = System.currentTimeMillis()
+        val attempt = loginAttempts[ip]
+        if (attempt == null || now - attempt.windowAt > LOGIN_WINDOW_MS) {
+            loginAttempts[ip] = LoginAttempt(1, now)
+        } else {
+            attempt.count += 1
+        }
     }
 
     private fun outcomeJson(outcome: AuthOutcome): String = when (outcome) {

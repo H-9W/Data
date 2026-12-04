@@ -1,5 +1,6 @@
 package com.yuqi.portal.server
 
+import java.io.BufferedInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -89,7 +90,7 @@ class HttpServer(
     private fun handleClient(client: Socket) {
         try {
             client.soTimeout = 5000
-            val input = client.getInputStream()
+            val input = BufferedInputStream(client.getInputStream(), 4096)
             val output = client.getOutputStream()
 
             val requestLine = readLine(input) ?: return
@@ -135,7 +136,7 @@ class HttpServer(
                 remoteIp = client.inetAddress?.hostAddress ?: ""
             )
 
-            val response = if (method == "GET" || method == "HEAD" || method == "POST") {
+            val response = if (method == "GET" || method == "HEAD" || method == "POST" || method == "OPTIONS") {
                 try {
                     handler(request)
                 } catch (e: Exception) {

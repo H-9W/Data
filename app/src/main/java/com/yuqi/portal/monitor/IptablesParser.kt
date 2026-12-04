@@ -1,31 +1,69 @@
 package com.yuqi.portal.monitor
 
-data class NeighborEntry(val ip: String, val mac: String, val state: String)
+data class NeighborEntry(val ip: String, val mac: String, val state: String, val device: String = "")
 
 data class TetherClient(val ip: String, val mac: String)
 
 object IptablesParser {
 
     private val IPV4 = Regex("\\b(\\d{1,3}(?:\\.\\d{1,3}){3})\\b")
-    private val NEIGH = Regex(
-        "^(\\d{1,3}(?:\\.\\d{1,3}){3})\\s+(?:dev\\s+\\S+\\s+)?(?:lladdr\\s+([0-9a-fA-F:]{17})\\s+)?(\\S+)\\s*$"
-    )
-    private val TETHER_CLIENT = Regex(
-        "client:\\s*/(\\d{1,3}(?:\\.\\d{1,3}){3})\\s*\\(([0-9a-fA-F:]{17})\\)"
+    private val IPV4_AT_START = Regex("^(\\d{1,3}(?:\\.\\d{1,3}){3})\\b")
+    private val MAC_ADDRESS = Regex("\\b([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\\b")
+    private val NEIGH_STATE = Regex(
+        "\\b(REACHABLE|STALE|DELAY|PROBE|PERMANENT|FAILED|INCOMPLETE|NONE)\\b",
+        RegexOption.IGNORE_CASE
     )
 
+    /** `client: /10.112.101.99 (22:b4:d8:4b:bb:af)`，兼容有无斜杠、有无空格。 */
+    private val TETHER_CLIENT = Regex(
+        "client:\\s*/?\\s*(\\d{1,3}(?:\\.\\d{1,3}){3})\\s*\\(?\\s*([0-9a-fA-F:]{17})",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** `/proc/net/arp` 行：IP 类型 标志 物理地址 掩码 接口。 */
+    private val ARP_LINE = Regex(
+        "^(\\d{1,3}(?:\\.\\d{1,3}){3})\\s+0x[0-9a-fA-F]+\\s+0x([0-9a-fA-F]+)\\s+" +
+            "([0-9a-fA-F:]{17})\\s+(\\S+)\\s+(\\S+)\\s*$"
+    )
+
+    /**
+     * 解析 `ip neigh` 输出。Android 各版本格式差异很大：
+     * 带 `dev ap0 lladdr ...`、不带 dev、末尾附带 `used 0/0/0` 等。
+     * 这里只认行首 IP、任意位置的 MAC 与状态词，容错性更好。
+     */
     fun parseNeighbors(raw: String): List<NeighborEntry> {
         val result = mutableListOf<NeighborEntry>()
         for (line in raw.lineSequence()) {
             val text = line.trim()
             if (text.isEmpty()) continue
-            val match = NEIGH.find(text) ?: continue
+            val ip = IPV4_AT_START.find(text)?.groupValues?.get(1) ?: continue
+            val mac = MAC_ADDRESS.find(text)?.groupValues?.get(1)?.lowercase() ?: continue
+            if (mac == ZERO_MAC) continue
+            val state = NEIGH_STATE.find(text)?.groupValues?.get(1)?.uppercase() ?: "STALE"
+            if (state == "FAILED" || state == "INCOMPLETE") continue
+            val device = Regex("\\bdev\\s+(\\S+)").find(text)?.groupValues?.get(1).orEmpty()
+            result += NeighborEntry(ip, mac, state, device)
+        }
+        return result
+    }
+
+    /**
+     * 解析 `/proc/net/arp`：不依赖 `ip` 命令，部分机型 / 旧内核上更可靠。
+     * 只保留 Flags 含 0x2（COMPLETE）的条目。
+     */
+    fun parseArpTable(raw: String): List<NeighborEntry> {
+        val result = mutableListOf<NeighborEntry>()
+        for (line in raw.lineSequence()) {
+            val text = line.trim()
+            if (text.isEmpty() || text.startsWith("IP address")) continue
+            val match = ARP_LINE.find(text) ?: continue
             val ip = match.groupValues[1]
-            val mac = match.groupValues[2]
-            val state = match.groupValues[3].uppercase()
-            if (state.contains("FAILED") || state.contains("INCOMPLETE")) continue
-            if (mac.isEmpty()) continue
-            result += NeighborEntry(ip, mac.lowercase(), state)
+            val flags = match.groupValues[2].toIntOrNull(16) ?: 0
+            val mac = match.groupValues[3].lowercase()
+            val device = match.groupValues[5]
+            if (flags and 0x2 == 0) continue
+            if (mac == ZERO_MAC) continue
+            result += NeighborEntry(ip, mac, "ARP", device)
         }
         return result
     }
@@ -40,6 +78,7 @@ object IptablesParser {
         for (match in TETHER_CLIENT.findAll(raw)) {
             val ip = match.groupValues[1]
             val mac = match.groupValues[2].lowercase()
+            if (mac == ZERO_MAC) continue
             result.putIfAbsent(ip, TetherClient(ip, mac))
         }
         return result.values.toList()
@@ -77,4 +116,6 @@ object IptablesParser {
         }
         return result
     }
+
+    private const val ZERO_MAC = "00:00:00:00:00:00"
 }

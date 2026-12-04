@@ -86,6 +86,27 @@ class SessionManager(
         onRevoked(session.ip)
     }
 
+    /**
+     * 彻底移除一条设备记录：断开授权、删除持久化的放行记录，并从内存会话中删除。
+     * 返回该设备最后一次使用的 IP，供调用方撤销防火墙规则与隐藏列表项。
+     */
+    @Synchronized
+    fun remove(mac: String): String? {
+        val session = sessions.remove(key(mac)) ?: return null
+        settings.removeApproved(session.mac)
+        if (session.status == SessionStatus.APPROVED) onRevoked(session.ip)
+        return session.ip
+    }
+
+    /** 移除指定 IP 的所有会话（用于清理无法解析 MAC 的遗留记录）。 */
+    @Synchronized
+    fun removeByIp(ip: String): List<String> {
+        if (ip.isBlank()) return emptyList()
+        val removed = sessions.values.filter { it.ip == ip }.map { it.mac }
+        for (mac in removed) remove(mac)
+        return removed
+    }
+
     @Synchronized
     fun statusOf(mac: String): SessionStatus? {
         val key = key(mac)
@@ -126,22 +147,32 @@ class SessionManager(
             val legacy = sessions.remove("ip:$ip")
             if (legacy != null && sessions[key] == null) {
                 sessions[key] = legacy.copy(mac = key, ip = ip)
+                // 迁移期间如果已在「ip:<ip>」键下保存过放行，转到 MAC 键上，避免重复审批
+                val legacyApproved = settings.approvedName("ip:$ip")
+                if (legacyApproved != null) {
+                    settings.setApproved(key, legacyApproved)
+                    settings.removeApproved("ip:$ip")
+                    sessions[key]?.status = SessionStatus.APPROVED
+                }
             }
         }
         var session = sessions[key]
         if (session == null) {
             val persisted = settings.approvedName(key)
                 ?: settings.approvedName(ip)
+            val now = System.currentTimeMillis()
             session = DeviceSession(
                 mac = key,
                 ip = ip,
                 name = persisted.orEmpty(),
                 status = if (persisted != null) SessionStatus.APPROVED else SessionStatus.PENDING,
-                lastSeen = System.currentTimeMillis()
+                lastSeen = now,
+                firstSeen = now
             )
             sessions[key] = session
         } else {
             session.ip = ip
+            if (session.firstSeen <= 0L) session.firstSeen = System.currentTimeMillis()
         }
         if (name.isNotBlank() && !generatedName.matches(name)) {
             session.name = name

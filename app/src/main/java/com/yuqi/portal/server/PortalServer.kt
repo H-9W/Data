@@ -13,6 +13,10 @@ interface PortalHandler {
     fun onRequest(remoteIp: String, path: String)
     /** 访客浏览器 UA，用于识别真实设备型号（如 Android 14; 23127PN0CC）。 */
     fun onUserAgent(remoteIp: String, userAgent: String) {}
+    /** 当前热点网关，用于构造绝对跳转地址。 */
+    fun gatewayIp(): String = ""
+    /** 门户端口，用于构造绝对跳转地址。 */
+    fun portalPort(): Int = 8080
 }
 
 class PortalServer(
@@ -33,9 +37,7 @@ class PortalServer(
 
     fun start(port: Int): Boolean {
         if (running) return true
-        gateway = runCatching {
-            JSONObject(handler.configJson("")).optString("gateway", "")
-        }.getOrDefault("")
+        gateway = resolveGateway()
         val http = HttpServer(port) { request -> route(request, port) }
         server = http
         running = http.start()
@@ -56,32 +58,42 @@ class PortalServer(
         request.headers["user-agent"]?.let { ua ->
             runCatching { handler.onUserAgent(request.remoteIp, ua) }
         }
-        val path = request.path
+        val path = request.path.lowercase()
         val approved = runCatching { handler.isApproved(request.remoteIp) }.getOrDefault(false)
 
+        if (request.method == "OPTIONS") {
+            return HttpResponse(
+                204,
+                headers = mapOf(
+                    "Allow" to "GET, HEAD, POST, OPTIONS",
+                    "Access-Control-Allow-Methods" to "GET, HEAD, POST, OPTIONS",
+                    "Access-Control-Allow-Headers" to "Content-Type"
+                )
+            )
+        }
+
         return when {
-            path == "/generate_204" || path == "/gen_204" -> {
-                if (approved) HttpResponse(204) else redirectToPortal(port)
+            path == "/wpad.dat" -> plain("", 404)
+
+            isCaptiveProbeRedirect(path) -> {
+                if (approved) probeSuccess(path) else redirectToPortal(request, port)
             }
 
-            path == "/hotspot-detect.html" || path == "/library/test/success.html" -> {
+            isCaptiveProbeHtml(path) -> {
                 if (approved) {
-                    plain("Success")
+                    HttpResponse(
+                        status = 200,
+                        contentType = "text/html; charset=utf-8",
+                        headers = noStoreHeaders(),
+                        body = SUCCESS_HTML.toByteArray(Charsets.UTF_8)
+                    )
                 } else {
-                    HttpResponse(200, body = html.toByteArray(Charsets.UTF_8))
+                    portalHtmlResponse()
                 }
             }
 
-            path == "/connecttest.txt" -> {
-                if (approved) plain("Microsoft Connect Test") else redirectToPortal(port)
-            }
-
-            path == "/ncsi.txt" -> {
-                if (approved) plain("Microsoft NCSI") else redirectToPortal(port)
-            }
-
-            path == "/portal" || path == "/portal/" || path == "/index.html" ->
-                HttpResponse(200, body = html.toByteArray(Charsets.UTF_8))
+            path == "/" || path == "/portal" || path == "/portal/" || path == "/index.html" ->
+                portalHtmlResponse()
 
             path == "/api/config" && request.method == "GET" ->
                 json(handler.configJson(request.remoteIp))
@@ -91,55 +103,109 @@ class PortalServer(
 
             path == "/api/login" && request.method == "POST" -> {
                 val body = parseBody(request.body)
-                val name = body?.optString("name", "").orEmpty()
                 if (body == null || !body.has("name") || !body.has("password")) {
                     json("""{"status":"ERROR","message":"参数不完整"}""")
                 } else {
+                    val name = body.optString("name", "").trim().take(NAME_LIMIT)
                     json(handler.login(request.remoteIp, name, body.optString("password", "")))
                 }
             }
 
             path == "/api/request" && request.method == "POST" -> {
                 val body = parseBody(request.body)
-                val name = body?.optString("name", "").orEmpty()
                 if (body == null || !body.has("name")) {
                     json("""{"status":"ERROR","message":"参数不完整"}""")
                 } else {
+                    val name = body.optString("name", "").trim().take(NAME_LIMIT)
                     json(handler.requestAccess(request.remoteIp, name))
                 }
             }
 
             path == "/favicon.ico" -> HttpResponse(204)
 
+            path.startsWith("/api/") -> json("""{"status":"ERROR","message":"接口不存在"}""", 404)
+
             approved -> HttpResponse(404, "text/plain; charset=utf-8", body = "Not Found".toByteArray())
 
-            else -> redirectToPortal(port)
+            else -> redirectToPortal(request, port)
         }
+    }
+
+    private fun isCaptiveProbeRedirect(path: String): Boolean = when (path) {
+        "/generate_204", "/gen_204", "/connecttest.txt", "/ncsi.txt", "/success.txt",
+        "/canonical.html", "/captiveportal" -> true
+
+        else -> false
+    }
+
+    private fun isCaptiveProbeHtml(path: String): Boolean = when (path) {
+        "/hotspot-detect.html", "/library/test/success.html" -> true
+        else -> false
+    }
+
+    private fun probeSuccess(path: String): HttpResponse = when (path) {
+        "/generate_204", "/gen_204" -> HttpResponse(204)
+        "/connecttest.txt" -> plain("Microsoft Connect Test")
+        "/ncsi.txt" -> plain("Microsoft NCSI")
+        "/success.txt" -> plain("success")
+        "/canonical.html", "/captiveportal" -> redirectToPortal(request = null, port = handler.portalPort())
+        else -> plain("Success")
     }
 
     private fun parseBody(raw: String): JSONObject? =
         runCatching { JSONObject(raw) }.getOrNull()
 
-    private fun json(body: String): HttpResponse =
-        HttpResponse(200, "application/json; charset=utf-8", body = body.toByteArray(Charsets.UTF_8))
+    private fun json(body: String, status: Int = 200): HttpResponse =
+        HttpResponse(
+            status,
+            "application/json; charset=utf-8",
+            headers = noStoreHeaders(),
+            body = body.toByteArray(Charsets.UTF_8)
+        )
 
-    private fun plain(text: String): HttpResponse =
-        HttpResponse(200, "text/plain; charset=utf-8", body = text.toByteArray(Charsets.UTF_8))
+    private fun plain(text: String, status: Int = 200): HttpResponse =
+        HttpResponse(status, "text/plain; charset=utf-8", body = text.toByteArray(Charsets.UTF_8))
 
-    private fun redirectToPortal(port: Int): HttpResponse {
-        if (gateway.isBlank()) {
-            gateway = runCatching {
-                JSONObject(handler.configJson("")).optString("gateway", "")
-            }.getOrDefault("")
-        }
-        val location = if (gateway.isBlank()) "/portal" else "http://$gateway:$port/portal"
+    private fun portalHtmlResponse(): HttpResponse = HttpResponse(
+        status = 200,
+        contentType = "text/html; charset=utf-8",
+        headers = noStoreHeaders(),
+        body = html.toByteArray(Charsets.UTF_8)
+    )
+
+    private fun redirectToPortal(request: HttpRequest?, port: Int): HttpResponse {
+        val target = portalUrl(request, port)
+        // 网关未知时直接返回门户页面，避免相对跳转被解析到探测域名而打不开
+        if (target.isBlank()) return portalHtmlResponse()
         return HttpResponse(
-            302,
-            "text/html; charset=utf-8",
-            mapOf("Location" to location),
-            "<html><body>正在跳转到门户…</body></html>".toByteArray(Charsets.UTF_8)
+            status = 302,
+            contentType = "text/html; charset=utf-8",
+            headers = noStoreHeaders() + mapOf("Location" to target),
+            body = "<html><body>正在跳转到门户…</body></html>".toByteArray(Charsets.UTF_8)
         )
     }
+
+    private fun portalUrl(request: HttpRequest?, port: Int): String {
+        val gw = handler.gatewayIp().ifBlank { gateway }.ifBlank {
+            request?.headers?.get("host")?.substringBefore(':')?.takeIf { looksLikeIpv4(it) }.orEmpty()
+        }
+        return if (gw.isBlank()) "" else "http://$gw:$port/portal"
+    }
+
+    private fun resolveGateway(): String =
+        runCatching { handler.gatewayIp() }.getOrDefault("")
+
+    private fun noStoreHeaders(): Map<String, String> = mapOf(
+        "Cache-Control" to "no-store, no-cache, must-revalidate",
+        "Pragma" to "no-cache",
+        "Expires" to "0",
+        "X-Content-Type-Options" to "nosniff"
+    )
+
+    private fun looksLikeIpv4(value: String): Boolean =
+        value.split('.').let { parts ->
+            parts.size == 4 && parts.all { it.toIntOrNull()?.let { v -> v in 0..255 } == true }
+        }
 
     private fun loadPortalHtml(): String {
         val fromAsset = runCatching {
@@ -152,6 +218,12 @@ class PortalServer(
     }
 
     companion object {
+        private const val NAME_LIMIT = 20
+
+        private val SUCCESS_HTML = """
+            <HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>
+        """.trimIndent()
+
         private val FALLBACK_HTML = """
             <!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">

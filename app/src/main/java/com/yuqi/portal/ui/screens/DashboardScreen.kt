@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ fun DashboardScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onRefresh: () -> Unit,
+    onDiagnose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = statusColors()
@@ -120,6 +122,88 @@ fun DashboardScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(text = if (state.scanning) "检测中…" else "重新检测热点")
+                }
+            }
+        }
+
+        item {
+            val allOk = state.hotspot != null && state.rootGranted && state.portalListening &&
+                state.redirectMode != "none" && state.firewallInstalled &&
+                (!state.dnsHijack || state.dnsReady)
+            val hint = when {
+                state.hotspot == null -> "未检测到热点：请先在系统设置中开启个人热点"
+                !state.rootGranted -> "未授权 root：自动弹窗与拦截不可用，访客可手动访问门户地址"
+                !state.portalListening -> "门户服务未运行：请在下方重新启动门户"
+                state.redirectMode == "none" -> "80 端口劫持未生效：请检查 root 与 iptables nat 支持"
+                state.dnsHijack && !state.dnsReady -> "DNS 引导未启用：上游无网络时可能不弹认证页"
+                else -> "自检通过；若访客仍不弹窗，让其手动打开门户地址，或关闭「私有 DNS」后重试"
+            }
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "门户自检",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    StatusPill(
+                        label = if (allOk) "就绪" else "需检查",
+                        color = if (allOk) colors.ok else colors.warn
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                CheckRow(
+                    label = "热点",
+                    value = state.hotspot?.let { "${it.interfaceName} · ${it.gatewayIp}" } ?: "未检测到",
+                    ok = state.hotspot != null
+                )
+                CheckRow(
+                    label = "HTTP 门户",
+                    value = if (state.portalListening) "0.0.0.0:${state.port}" else "未运行",
+                    ok = state.portalListening
+                )
+                CheckRow(
+                    label = "80 端口劫持",
+                    value = when (state.redirectMode) {
+                        "REDIRECT" -> "REDIRECT 已生效"
+                        "DNAT" -> "DNAT 已生效"
+                        else -> "未生效"
+                    },
+                    ok = state.redirectMode != "none"
+                )
+                CheckRow(
+                    label = "准入规则",
+                    value = if (state.firewallInstalled) "已安装" else "未安装",
+                    ok = state.firewallInstalled
+                )
+                if (state.dnsHijack) {
+                    CheckRow(
+                        label = "DNS 引导",
+                        value = if (state.dnsReady) "已启用" else "未启用",
+                        ok = state.dnsReady
+                    )
+                }
+                CheckRow(
+                    label = "检测方式",
+                    value = state.detectionSource.ifBlank { "—" },
+                    ok = true
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (allOk) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        colors.warn
+                    }
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(
+                    onClick = onDiagnose,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    Text(text = "一键诊断（写入日志）")
                 }
             }
         }
@@ -261,6 +345,29 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, value: String, ok: Boolean) {
+    Row(
+        modifier = Modifier.padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(96.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

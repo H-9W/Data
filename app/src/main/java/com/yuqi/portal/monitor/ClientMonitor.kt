@@ -3,11 +3,23 @@ package com.yuqi.portal.monitor
 import com.yuqi.portal.core.HotspotInfo
 import com.yuqi.portal.core.RootShell
 import com.yuqi.portal.firewall.FirewallGate
+import java.util.Locale
 
 data class DeviceSample(
-    val ip: String, val mac: String, val name: String, val model: String, val online: Boolean,
-    val upBps: Long, val downBps: Long, val totalUp: Long, val totalDown: Long,
-    val upHistory: List<Long>, val downHistory: List<Long>
+    val ip: String,
+    val mac: String,
+    val name: String,
+    val model: String,
+    val online: Boolean,
+    val upBps: Long,
+    val downBps: Long,
+    val totalUp: Long,
+    val totalDown: Long,
+    val upHistory: List<Long>,
+    val downHistory: List<Long>,
+    val firstSeen: Long = 0L,
+    val onlineSince: Long = 0L,
+    val lastSeen: Long = 0L
 )
 
 data class MonitorSnapshot(
@@ -19,6 +31,17 @@ data class MonitorSnapshot(
     val totalDownBps: Long
 )
 
+/**
+ * 热点客户端发现与流量统计。
+ *
+ * 数据来源按可靠性排序：
+ * 1. `dumpsys tethering` 的 Client Information（系统共享状态，最可靠）；
+ * 2. 门户 HTTP 请求的源 IP（设备一定能打开页面，因此项保证设备可见）；
+ * 3. `ip neigh` / `/proc/net/arp`（ARP 邻居，可能因休眠过期）；
+ * 4. dnsmasq DHCP 租约（补充主机名）。
+ *
+ * 每次采样把 4 条 shell 命令合并成 1 次 `su -c`，减少 root 调用开销与超时抖动。
+ */
 class ClientMonitor(
     private val nameProvider: (ip: String) -> String? = { null },
     private val aliasProvider: (mac: String) -> String? = { null },
@@ -27,65 +50,117 @@ class ClientMonitor(
 
     private data class Entry(
         var mac: String,
+        var firstSeen: Long,
+        var onlineSince: Long,
         var lastSeen: Long,
         var upBytes: Long,
         var downBytes: Long,
         var lastSampleAt: Long,
+        var wasOnline: Boolean,
+        var httpSeenAt: Long,
         val upHistory: MutableList<Long> = ArrayList(),
         val downHistory: MutableList<Long> = ArrayList()
     )
 
+    private data class NetworkState(
+        val neigh: String,
+        val arp: String,
+        val tether: String,
+        val leases: String
+    )
+
     private val entries = LinkedHashMap<String, Entry>()
+    private val hiddenIps = HashSet<String>()
+    private val hiddenMacs = HashSet<String>()
 
     @Synchronized
     fun sample(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot {
         val now = System.currentTimeMillis()
-        val rawNeighbors = RootShell.run("ip neigh show dev ${hotspot.interfaceName}").stdout
-        val neighbors = IptablesParser.parseNeighbors(rawNeighbors)
-        // 系统共享状态中的客户端列表：设备仍关联热点时一直存在，不会因 ARP 过期而消失
-        val tetherRaw = RootShell.run("dumpsys tethering 2>/dev/null", 5000).stdout
-        val tetherClients = IptablesParser.parseTetheringClients(tetherRaw).associateBy { it.ip }
-        val leases = IptablesParser.parseLeases(readLeaseFiles())
-        val upMap = firewall?.readUpBytes() ?: emptyMap()
-        val downMap = firewall?.readDownBytes() ?: emptyMap()
+        val state = readNetworkState()
 
-        val neighborByIp = neighbors.associateBy { it.ip }
+        val neighbors = LinkedHashMap<String, NeighborEntry>()
+        for (entry in IptablesParser.parseNeighbors(state.neigh)) {
+            if (accept(entry, hotspot)) neighbors[entry.ip] = entry
+        }
+        for (entry in IptablesParser.parseArpTable(state.arp)) {
+            if (accept(entry, hotspot)) neighbors.putIfAbsent(entry.ip, entry)
+        }
+
+        // 系统共享状态中的客户端列表：设备仍关联热点时一直存在，不会因 ARP 过期而消失
+        val tetherClients = IptablesParser.parseTetheringClients(state.tether).associateBy { it.ip }
+        val leases = IptablesParser.parseLeases(state.leases)
+        val counters = firewall?.readCounters()
+        val upMap = counters?.first ?: emptyMap()
+        val downMap = counters?.second ?: emptyMap()
+
         val allIps = LinkedHashSet<String>()
         allIps += entries.keys
-        allIps += neighborByIp.keys
+        allIps += neighbors.keys
         allIps += tetherClients.keys
         allIps += upMap.keys
         allIps += downMap.keys
 
         val samples = mutableListOf<DeviceSample>()
+        val dropList = mutableListOf<String>()
+
         for (ip in allIps) {
-            val neighbor = neighborByIp[ip]
+            val neighbor = neighbors[ip]
             val tether = tetherClients[ip]
             var entry = entries[ip]
+
             if (entry == null) {
+                // 只有出现在邻居表 / 系统共享列表中的设备才自动建档，避免读到无关 IP
+                if (neighbor == null && tether == null) continue
                 entry = Entry(
-                    mac = tether?.mac ?: neighbor?.mac ?: "ip:$ip",
+                    mac = neighbor?.mac ?: tether?.mac ?: "ip:$ip",
+                    firstSeen = now,
+                    onlineSince = now,
                     lastSeen = now,
                     upBytes = 0L,
                     downBytes = 0L,
-                    lastSampleAt = 0L
+                    lastSampleAt = 0L,
+                    wasOnline = true,
+                    httpSeenAt = 0L
                 )
                 entries[ip] = entry
             }
-            if (tether != null) {
-                entry.mac = tether.mac
-                entry.lastSeen = now
-            }
-            if (neighbor != null) {
-                entry.mac = neighbor.mac
-                entry.lastSeen = now
-            }
-            if (now - entry.lastSeen > OFFLINE_TTL_MS) {
-                entries.remove(ip)
+
+            // 系统共享状态优先，其次 ARP 邻居
+            if (neighbor != null) entry.mac = neighbor.mac
+            if (tether != null) entry.mac = tether.mac
+
+            val httpRecent = entry.httpSeenAt > 0 && now - entry.httpSeenAt <= HTTP_ONLINE_MS
+            val online = tether != null || neighbor != null || httpRecent
+
+            // 管理员移除过的设备：保持隐藏，直到它真正离线后才解除屏蔽
+            if (isHidden(ip, entry.mac)) {
+                if (online) {
+                    entry.lastSeen = now
+                } else {
+                    hiddenIps.remove(ip)
+                    hiddenMacs.remove(normalizeMac(entry.mac))
+                    dropList += ip
+                }
                 continue
             }
 
-            val online = tether != null || neighbor != null
+            // 换热点后旧网段的遗留记录，1 分钟后清理，避免列表长期残留
+            if (!acceptIp(ip, hotspot) && tether == null && !online && now - entry.lastSeen > STALE_FOREIGN_MS) {
+                dropList += ip
+                continue
+            }
+
+            if (!online && now - entry.lastSeen > OFFLINE_TTL_MS) {
+                dropList += ip
+                continue
+            }
+
+            if (online) {
+                if (!entry.wasOnline) entry.onlineSince = now
+                entry.lastSeen = now
+            }
+            entry.wasOnline = online
+
             val up = upMap[ip] ?: 0L
             val down = downMap[ip] ?: 0L
             val elapsed = now - entry.lastSampleAt
@@ -114,14 +189,18 @@ class ClientMonitor(
                 totalUp = up,
                 totalDown = down,
                 upHistory = entry.upHistory.toList(),
-                downHistory = entry.downHistory.toList()
+                downHistory = entry.downHistory.toList(),
+                firstSeen = entry.firstSeen,
+                onlineSince = entry.onlineSince,
+                lastSeen = entry.lastSeen
             )
         }
 
-        val onlineCount = samples.count { it.online }
+        for (ip in dropList) entries.remove(ip)
+
         return MonitorSnapshot(
             devices = samples.sortedWith(compareByDescending<DeviceSample> { it.online }.thenBy { it.ip }),
-            onlineCount = onlineCount,
+            onlineCount = samples.count { it.online },
             totalUpBytes = samples.sumOf { it.totalUp },
             totalDownBytes = samples.sumOf { it.totalDown },
             totalUpBps = samples.sumOf { it.upBps },
@@ -129,24 +208,77 @@ class ClientMonitor(
         )
     }
 
+    /** 门户收到 HTTP 请求时调用：即使 ARP / dumpsys 暂时读不到，设备也会立即出现在列表中。 */
     @Synchronized
-    fun resolveMac(ip: String): String? {
-        val raw = RootShell.run("ip neigh show $ip").stdout
-        IptablesParser.parseNeighbors(raw).firstOrNull { it.ip == ip }?.let { return it.mac }
+    fun noteIp(ip: String) {
+        if (!isValidIpv4(ip)) return
+        val now = System.currentTimeMillis()
+        val entry = entries[ip] ?: Entry(
+            mac = "ip:$ip",
+            firstSeen = now,
+            onlineSince = now,
+            lastSeen = now,
+            upBytes = 0L,
+            downBytes = 0L,
+            lastSampleAt = 0L,
+            wasOnline = true,
+            httpSeenAt = 0L
+        ).also { entries[ip] = it }
+        entry.httpSeenAt = now
+        entry.lastSeen = now
+        if (!entry.wasOnline) {
+            entry.onlineSince = now
+            entry.wasOnline = true
+        }
+    }
+
+    /** 管理员移除设备：从列表隐藏，直到该设备断线重连。 */
+    @Synchronized
+    fun hide(mac: String, ip: String) {
+        if (isValidIpv4(ip)) hiddenIps += ip
+        val normalized = normalizeMac(mac)
+        if (normalized.isNotEmpty()) hiddenMacs += normalized
+    }
+
+    /** 设备重新发起认证时解除隐藏（用户主动操作，说明它仍是活跃访客）。 */
+    @Synchronized
+    fun reveal(ip: String) {
+        hiddenIps.remove(ip)
+        val mac = entries[ip]?.mac ?: "ip:$ip"
+        hiddenMacs.remove(normalizeMac(mac))
+    }
+
+    /** 只读最近一次采样得到的 MAC，不触发 root 调用。 */
+    @Synchronized
+    fun cachedMac(ip: String): String? {
         val mac = entries[ip]?.mac
         return if (mac.isNullOrBlank() || mac.startsWith("ip:")) null else mac
     }
 
     @Synchronized
+    fun resolveMac(ip: String): String? {
+        // 先用最近一次采样得到的 MAC，避免每次门户登录都额外拉起一次 su
+        cachedMac(ip)?.let { return it }
+        val raw = RootShell.run("ip neigh show $ip 2>/dev/null; cat /proc/net/arp 2>/dev/null", 4000).stdout
+        val parsed = IptablesParser.parseNeighbors(raw) + IptablesParser.parseArpTable(raw)
+        parsed.firstOrNull { it.ip == ip }?.let { return it.mac }
+        return null
+    }
+
+    @Synchronized
     fun reset() {
         entries.clear()
+        hiddenIps.clear()
+        hiddenMacs.clear()
     }
 
     /** 返回「显示名称 to 设备型号」：显示名称优先昵称，型号单独带回供界面并列展示。 */
     private fun resolveIdentity(ip: String, mac: String, leases: Map<String, String>): Pair<String, String> {
         val alias = if (mac.startsWith("ip:")) null else aliasProvider(mac)
         val nickname = nameProvider(ip)
-        val autoName = realNameProvider(ip)?.takeIf { it.isNotBlank() } ?: leases[mac.lowercase()]
+        val autoRaw = realNameProvider(ip)?.takeIf { it.isNotBlank() } ?: leases[mac.lowercase(Locale.US)]
+        val autoName = autoRaw?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
+            ?.takeIf { it.isNotBlank() }
         val preferred = alias?.takeIf { it.isNotBlank() }
             ?: nickname?.takeIf { it.isNotBlank() }
             ?: autoName
@@ -155,16 +287,57 @@ class ClientMonitor(
         return display to model
     }
 
-    /** 不同 Android 版本/厂商的 dnsmasq 租约路径并不统一，逐个尝试读取。 */
-    private fun readLeaseFiles(): String {
-        val files = LEASE_FILES.joinToString(" ")
-        val command = "for f in $files; do [ -r \"\$f\" ] && cat \"\$f\" 2>/dev/null; done; true"
-        return RootShell.run(command, 4000).stdout
+    private fun readNetworkState(): NetworkState {
+        val raw = RootShell.run(buildStateCommand(), 8000).stdout
+        if (raw.isBlank()) return NetworkState("", "", "", "")
+        return NetworkState(
+            neigh = raw.substringBefore(MARK_ARP),
+            arp = section(raw, MARK_ARP, MARK_TETHER),
+            tether = section(raw, MARK_TETHER, MARK_LEASE),
+            leases = raw.substringAfter(MARK_LEASE, "")
+        )
     }
+
+    private fun buildStateCommand(): String {
+        val files = LEASE_FILES.joinToString(" ") { "\"$it\"" }
+        return buildString {
+            append("ip neigh show 2>/dev/null | head -n 400; echo '")
+            append(MARK_ARP)
+            append("'; cat /proc/net/arp 2>/dev/null | head -n 400; echo '")
+            append(MARK_TETHER)
+            append("'; dumpsys tethering 2>/dev/null; echo '")
+            append(MARK_LEASE)
+            append("'; for f in ")
+            append(files)
+            append("; do [ -r \"\$f\" ] && cat \"\$f\" 2>/dev/null; done; true")
+        }
+    }
+
+    private fun section(raw: String, start: String, end: String): String {
+        val from = raw.indexOf(start)
+        if (from < 0) return ""
+        val after = from + start.length
+        val to = raw.indexOf(end, after)
+        return if (to < 0) raw.substring(after) else raw.substring(after, to)
+    }
+
+    private fun accept(entry: NeighborEntry, hotspot: HotspotInfo): Boolean {
+        if (entry.device.isNotEmpty() && entry.device == hotspot.interfaceName) return true
+        return acceptIp(entry.ip, hotspot)
+    }
+
+    private fun acceptIp(ip: String, hotspot: HotspotInfo): Boolean =
+        sameSubnet(ip, hotspot.gatewayIp, hotspot.prefixLength)
+
+    private fun isHidden(ip: String, mac: String): Boolean =
+        ip in hiddenIps || normalizeMac(mac) in hiddenMacs
+
+    private fun normalizeMac(mac: String): String =
+        if (mac.startsWith("ip:")) "" else mac.trim().lowercase(Locale.US)
 
     private fun fallbackName(ip: String, mac: String): String {
         val tail = if (mac.count { it == ':' } == 5) {
-            mac.replace(":", "").takeLast(4).uppercase()
+            mac.replace(":", "").takeLast(4).uppercase(Locale.US)
         } else {
             val digits = ip.filter { it.isDigit() }
             if (digits.length >= 4) digits.takeLast(4) else "0000"
@@ -180,7 +353,13 @@ class ClientMonitor(
 
     companion object {
         private const val HISTORY_SIZE = 60
-        private const val OFFLINE_TTL_MS = 30 * 60 * 1000L
+        private const val OFFLINE_TTL_MS = 15 * 60 * 1000L
+        private const val STALE_FOREIGN_MS = 60 * 1000L
+        private const val HTTP_ONLINE_MS = 45 * 1000L
+
+        private const val MARK_ARP = "##YQ_ARP##"
+        private const val MARK_TETHER = "##YQ_TETHER##"
+        private const val MARK_LEASE = "##YQ_LEASE##"
 
         private val LEASE_FILES = listOf(
             "/data/misc/dhcp/dnsmasq.leases",
@@ -192,5 +371,32 @@ class ClientMonitor(
             "/data/vendor/dhcp/dnsmasq.leases",
             "/data/vendor/softap/dnsmasq.leases"
         )
+
+        private val IPV4 = Regex("^(\\d{1,3}(?:\\.\\d{1,3}){3})$")
+
+        private fun isValidIpv4(ip: String): Boolean {
+            val match = IPV4.matchEntire(ip.trim()) ?: return false
+            return match.groupValues[1].split('.').all { it.toIntOrNull()?.let { v -> v in 0..255 } == true }
+        }
+
+        private fun sameSubnet(ip: String, gateway: String, prefix: Int): Boolean {
+            val a = octets(ip) ?: return false
+            val g = octets(gateway) ?: return false
+            val bits = prefix.coerceIn(8, 32)
+            val mask = if (bits == 32) 0xFFFFFFFFL else (0xFFFFFFFFL shl (32 - bits)) and 0xFFFFFFFFL
+            return (toLong(a) and mask) == (toLong(g) and mask)
+        }
+
+        private fun octets(ip: String): IntArray? {
+            val parts = ip.split('.')
+            if (parts.size != 4) return null
+            val values = parts.map { it.toIntOrNull() ?: return null }
+            if (values.any { it !in 0..255 }) return null
+            return values.toIntArray()
+        }
+
+        private fun toLong(octets: IntArray): Long =
+            (octets[0].toLong() shl 24) or (octets[1].toLong() shl 16) or
+                (octets[2].toLong() shl 8) or octets[3].toLong()
     }
 }

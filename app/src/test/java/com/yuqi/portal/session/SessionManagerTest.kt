@@ -118,4 +118,44 @@ class SessionManagerTest {
         assertEquals(listOf(ip), revokedCalls)
         assertEquals(listOf(normalizedMac), settings.removeCalls)
     }
+
+    @Test
+    fun remove_dropsSessionAndRevokesApproval() {
+        val settings = FakeSettings()
+        val sut = manager(settings)
+        sut.authenticate(ip, mac, "my-phone", "secret")
+
+        val removedIp = sut.remove(mac)
+
+        assertEquals(ip, removedIp)
+        assertEquals(null, sut.statusOf(mac))
+        assertEquals(null, settings.approved[normalizedMac])
+        assertEquals(listOf(ip), revokedCalls)
+    }
+
+    @Test
+    fun remove_returnsNullForUnknownDevice() {
+        val sut = manager(FakeSettings())
+
+        assertEquals(null, sut.remove(mac))
+    }
+
+    @Test
+    fun macResolvedLater_migratesIpSessionAndKeepsApproval() {
+        val settings = FakeSettings()
+        val sut = manager(settings)
+
+        // MAC 还没解析出来时，先以 ip:<ip> 作为临时键完成认证
+        sut.authenticate(ip, "ip:$ip", "my-phone", "secret")
+        assertEquals(SessionStatus.APPROVED, sut.statusOf("ip:$ip"))
+
+        // 后续采样拿到 MAC，同一 IP 的会话应迁移到 MAC 键且保持已放行
+        sut.ensureSession(mac, ip, "my-phone")
+
+        assertEquals(SessionStatus.APPROVED, sut.statusOf(mac))
+        assertEquals(null, sut.statusOf("ip:$ip"))
+        assertEquals(1, sut.all().size)
+        assertEquals("my-phone", settings.approved[normalizedMac])
+        assertEquals(null, settings.approved["ip:$ip"])
+    }
 }

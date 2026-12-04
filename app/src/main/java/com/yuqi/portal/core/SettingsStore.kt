@@ -42,6 +42,13 @@ class SettingsStore(context: Context) : SessionSettings {
             }
         }
 
+    /** 是否把未认证设备的 DNS 指到内置应答器，用于稳定触发系统「登录网络」提示。 */
+    var dnsHijack: Boolean
+        get() = prefs.getBoolean(KEY_DNS_HIJACK, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_DNS_HIJACK, value) }
+        }
+
     val hasCustomPassword: Boolean
         get() = prefs.contains(KEY_PASSWORD_HASH)
 
@@ -118,6 +125,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_PASSWORD_HASH = "password_hash"
         private const val KEY_APPROVED = "approved_devices"
         private const val KEY_ALIASES = "device_aliases"
+        private const val KEY_DNS_HIJACK = "dns_hijack"
         private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_PASSWORD = "12345678"

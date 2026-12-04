@@ -4,313 +4,706 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f766e">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>域启热点门户</title>
 <style>
   :root {
-    --bg: #f2f6f5;
-    --bg-2: #e3efec;
+    --bg: #f1f6f4;
+    --bg-2: #dcece7;
     --card: #ffffff;
-    --text: #10201d;
-    --muted: #647772;
-    --line: #dce8e5;
+    --card-soft: #f6faf9;
+    --text: #0d1f1c;
+    --muted: #647a74;
+    --line: #dbe8e4;
     --accent: #0f766e;
-    --accent-strong: #0b5f59;
-    --accent-soft: #e2f2ef;
+    --accent-strong: #0a5f58;
+    --accent-soft: #e3f2ef;
     --danger: #c0392b;
     --danger-soft: #fdecea;
-    --ok: #12805c;
+    --ok: #11805c;
+    --warn: #b45309;
+    --warn-soft: #fdf3e4;
+    --shadow: 0 26px 60px -34px rgba(8, 42, 37, .42);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0b1413;
-      --bg-2: #10201e;
-      --card: #14211f;
-      --text: #e6f0ed;
-      --muted: #93a7a2;
-      --line: #243634;
+      --bg: #091312;
+      --bg-2: #0f211e;
+      --card: #13211f;
+      --card-soft: #162725;
+      --text: #e6f1ee;
+      --muted: #93a8a3;
+      --line: #233634;
       --accent: #2bb3a3;
-      --accent-strong: #35c8b6;
-      --accent-soft: #173029;
+      --accent-strong: #38cbb8;
+      --accent-soft: #16302b;
       --danger: #ff6b5e;
       --danger-soft: #341a17;
       --ok: #3ddc97;
+      --warn: #f0a94a;
+      --warn-soft: #2c2114;
+      --shadow: 0 26px 60px -34px rgba(0, 0, 0, .7);
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { height: 100%; }
+  html, body { min-height: 100%; }
   body {
     margin: 0;
-    padding: 24px 18px calc(24px + env(safe-area-inset-bottom));
+    padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
     justify-content: center;
     background:
-      radial-gradient(1200px 600px at 50% -10%, var(--bg-2), transparent 70%),
+      radial-gradient(1100px 560px at 50% -12%, var(--bg-2), transparent 72%),
       var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-    transition: background .3s ease, color .3s ease;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap { width: 100%; max-width: 420px; }
+  .wrap { width: 100%; max-width: 430px; }
   .card {
     background: var(--card);
     border: 1px solid var(--line);
-    border-radius: 22px;
-    padding: 30px 24px 24px;
-    box-shadow: 0 24px 60px -30px rgba(9, 40, 36, .35);
+    border-radius: 24px;
+    padding: 26px 22px 20px;
+    box-shadow: var(--shadow);
   }
-  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+  .topbar {
+    display: flex; align-items: center; gap: 8px;
+    margin: 0 2px 18px; font-size: 12px; color: var(--muted);
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ok); box-shadow: 0 0 0 3px rgba(18, 128, 92, .14);
+    flex: none;
+  }
+  .badge {
+    margin-left: auto; padding: 3px 9px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 11.5px; font-weight: 700; letter-spacing: .2px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
   .mark {
-    width: 44px; height: 44px; border-radius: 13px;
+    width: 46px; height: 46px; border-radius: 14px; flex: none;
     display: flex; align-items: center; justify-content: center;
     background: linear-gradient(135deg, var(--accent), var(--accent-strong));
-    color: #fff; font-size: 20px; font-weight: 700; letter-spacing: 1px;
-    box-shadow: 0 10px 22px -12px var(--accent);
+    color: #fff; font-size: 21px; font-weight: 700;
+    box-shadow: 0 12px 24px -14px var(--accent);
   }
-  .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: .5px; }
-  .brand p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
-  .view h2 { margin: 0 0 8px; font-size: 20px; font-weight: 700; }
-  .view { animation: fade .35s ease; }
+  .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: .3px; }
+  .brand p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+  .view { animation: fade .3s ease; }
   .hidden { display: none !important; }
-  label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 8px; color: var(--muted); }
-  input {
-    width: 100%; padding: 14px 15px; font-size: 16px;
-    color: var(--text); background: var(--bg);
-    border: 1px solid var(--line); border-radius: 13px;
-    outline: none; transition: border-color .2s ease, box-shadow .2s ease;
+  .lead { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+  .sub { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--muted); }
+  .field { margin-top: 18px; }
+  .field-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+  label { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .counter { margin-left: auto; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .counter.over { color: var(--danger); font-weight: 700; }
+  input[type="text"], input[type="password"] {
+    width: 100%; padding: 14px 15px; font-size: 16px; line-height: 1.3;
+    color: var(--text); background: var(--card-soft);
+    border: 1px solid var(--line); border-radius: 14px;
+    outline: none; appearance: none;
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
   }
-  input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
-  input::placeholder { color: var(--muted); opacity: .7; }
-  button {
-    width: 100%; margin-top: 24px; padding: 15px 18px;
+  input::placeholder { color: var(--muted); opacity: .72; }
+  input:focus { border-color: var(--accent); background: var(--card); box-shadow: 0 0 0 4px var(--accent-soft); }
+  input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+  .pwd-wrap { position: relative; }
+  .pwd-wrap input { padding-right: 52px; }
+  .eye {
+    position: absolute; top: 50%; right: 8px; transform: translateY(-50%);
+    width: 38px; height: 38px; padding: 0; margin: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent; border: 0; border-radius: 10px;
+    color: var(--muted); cursor: pointer; box-shadow: none;
+  }
+  .eye:active { background: var(--accent-soft); }
+  .eye svg { width: 19px; height: 19px; }
+  button { font: inherit; }
+  .primary {
+    position: relative; width: 100%; margin-top: 22px; padding: 15px 18px;
     font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
     background: linear-gradient(135deg, var(--accent), var(--accent-strong));
     border: 0; border-radius: 14px;
+    box-shadow: 0 14px 26px -18px var(--accent);
     transition: transform .12s ease, opacity .2s ease, box-shadow .2s ease;
-    box-shadow: 0 14px 28px -16px var(--accent);
   }
-  button:active { transform: translateY(1px) scale(.995); }
-  button:disabled { opacity: .55; cursor: default; box-shadow: none; }
-  button.ghost {
-    color: var(--accent); background: var(--accent-soft);
-    box-shadow: none; border: 1px solid transparent;
+  .primary:active { transform: translateY(1px) scale(.996); }
+  .primary:disabled { opacity: .62; cursor: default; box-shadow: none; }
+  .primary .spin {
+    display: none; width: 15px; height: 15px; margin-right: 8px;
+    border: 2px solid rgba(255, 255, 255, .45); border-top-color: #fff;
+    border-radius: 50%; vertical-align: middle; animation: spin .9s linear infinite;
   }
-  .err { min-height: 18px; margin: 12px 2px 0; font-size: 13px; color: var(--danger); }
-  .muted { color: var(--muted); font-size: 13.5px; line-height: 1.6; margin: 6px 0 0; }
+  .primary.loading .spin { display: inline-block; }
+  .ghost {
+    width: 100%; margin-top: 10px; padding: 13px 16px;
+    font-size: 14px; font-weight: 600; color: var(--accent); cursor: pointer;
+    background: var(--accent-soft); border: 1px solid transparent;
+    border-radius: 13px; box-shadow: none;
+  }
+  .ghost:disabled { opacity: .5; cursor: default; }
+  .ghost.plain { background: transparent; border-color: var(--line); color: var(--muted); }
+  .err { min-height: 18px; margin: 10px 2px 0; font-size: 13px; line-height: 1.5; color: var(--danger); }
+  .notice {
+    margin-top: 14px; padding: 10px 12px; border-radius: 12px;
+    background: var(--warn-soft); color: var(--warn);
+    font-size: 12px; line-height: 1.6;
+  }
   .center { text-align: center; }
-  .center h2 { margin-top: 18px; }
+  .center h2 { margin: 16px 0 6px; font-size: 19px; font-weight: 700; }
   .spinner {
-    width: 52px; height: 52px; margin: 6px auto 0;
-    border-radius: 50%;
-    border: 4px solid var(--accent-soft);
-    border-top-color: var(--accent);
+    width: 54px; height: 54px; margin: 8px auto 0; border-radius: 50%;
+    border: 4px solid var(--accent-soft); border-top-color: var(--accent);
     animation: spin 1s linear infinite;
   }
   .ok-circle, .err-circle {
-    width: 64px; height: 64px; margin: 4px auto 0;
-    border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    width: 66px; height: 66px; margin: 6px auto 0; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
   }
   .ok-circle { background: var(--accent-soft); color: var(--ok); }
   .err-circle { background: var(--danger-soft); color: var(--danger); font-size: 30px; font-weight: 700; }
   .ok-circle svg { width: 34px; height: 34px; }
-  .footer { margin-top: 18px; text-align: center; font-size: 11.5px; color: var(--muted); opacity: .85; }
+  .wait-time {
+    display: inline-block; margin-top: 10px; padding: 5px 12px;
+    border-radius: 999px; background: var(--card-soft); color: var(--muted);
+    font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .conn {
+    margin-top: 16px; padding: 10px 12px; border-radius: 12px;
+    background: var(--card-soft); border: 1px dashed var(--line);
+    color: var(--muted); font-size: 11.5px; line-height: 1.7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    word-break: break-all;
+  }
+  .footer { margin-top: 14px; text-align: center; font-size: 11px; color: var(--muted); opacity: .9; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 360px) {
+    .card { padding: 22px 16px 18px; border-radius: 20px; }
+    .brand h1 { font-size: 17px; }
+  }
 </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <div class="brand">
-        <div class="mark">域</div>
-        <div>
-          <h1>域启热点门户</h1>
-          <p>连接热点后，请先完成上网验证</p>
+<div class="wrap">
+  <div class="card">
+    <div class="topbar">
+      <span class="dot" id="conn-dot"></span>
+      <span id="conn-text">已连接热点</span>
+      <span class="badge" id="mode-badge">共享密码</span>
+    </div>
+
+    <div class="brand">
+      <div class="mark">域</div>
+      <div>
+        <h1>域启热点门户</h1>
+        <p id="brand-sub">连接热点后，请先完成上网验证</p>
+      </div>
+    </div>
+
+    <section id="view-loading" class="view center">
+      <div class="spinner"></div>
+      <h2>正在读取门户配置…</h2>
+      <p class="sub">请保持连接热点，稍候片刻</p>
+    </section>
+
+    <section id="view-form" class="view hidden">
+      <p class="lead" id="form-title">完成验证后即可上网</p>
+      <p class="sub" id="form-desc">昵称可以随意填写，管理员会在设备列表中看到「昵称 · 设备型号」。</p>
+
+      <div class="field">
+        <div class="field-head">
+          <label for="nickname">昵称</label>
+          <span class="counter" id="name-counter">0/20</span>
+        </div>
+        <input id="nickname" type="text" maxlength="20" placeholder="例如：小王的小米手机"
+               autocomplete="nickname" autocapitalize="off" spellcheck="false" enterkeyhint="next">
+      </div>
+
+      <div class="field" id="pwd-group">
+        <div class="field-head">
+          <label for="password">上网密码</label>
+        </div>
+        <div class="pwd-wrap">
+          <input id="password" type="password" placeholder="请输入上网密码"
+                 autocomplete="current-password" enterkeyhint="go">
+          <button class="eye" id="eye" type="button" aria-label="显示密码" aria-pressed="false">
+            <svg id="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3.6-6.4 10-6.4S22 12 22 12s-3.6 6.4-10 6.4S2 12 2 12z"></path>
+              <circle cx="12" cy="12" r="2.6"></circle>
+            </svg>
+          <svg id="eye-off" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3l18 18"></path>
+              <path d="M10.6 5.9c.45-.06.92-.1 1.4-.1 6.4 0 10 6.4 10 6.4a17 17 0 0 1-3.1 3.7"></path>
+              <path d="M6.5 6.6A17 17 0 0 0 2 12s3.6 6.4 10 6.4c1.2 0 2.3-.22 3.3-.6"></path>
+            </svg>
+          </button>
         </div>
       </div>
 
-      <section id="view-form" class="view">
-        <label for="nickname">昵称</label>
-        <input id="nickname" maxlength="20" placeholder="请输入 1-20 个字符" autocomplete="off">
-        <div id="pwd-group">
-          <label for="password">密码</label>
-          <input id="password" type="password" placeholder="请输入上网密码" autocomplete="current-password">
-        </div>
-        <button id="submit" type="button">连接上网</button>
-        <p id="form-error" class="err"></p>
-      </section>
+      <button class="primary" id="submit" type="button">
+        <span class="spin"></span><span id="submit-text">连接上网</span>
+      </button>
+      <div class="err" id="form-error" role="alert"></div>
+      <div class="notice hidden" id="weak-tip">提示：若长时间没有弹出本页面，请关闭手机上的私有 DNS 或 VPN 后重试。</div>
+    </section>
 
-      <section id="view-pending" class="view hidden center">
-        <div class="spinner"></div>
-        <h2>等待管理员审批…</h2>
-        <p class="muted">管理员通过后会自动放行，请保持页面开启</p>
-      </section>
+    <section id="view-pending" class="view center hidden">
+      <div class="spinner"></div>
+      <h2>等待管理员审批</h2>
+      <p class="sub">管理员通过后会自动放行，请保持页面开启</p>
+      <span class="wait-time" id="wait-time">已等待 00:00</span>
+      <button class="ghost" id="refresh-status" type="button">立即刷新状态</button>
+      <button class="ghost plain" id="cancel-pending" type="button">返回修改昵称</button>
+    </section>
 
-      <section id="view-success" class="view hidden center">
-        <div class="ok-circle">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
-               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 12.5l5 5L20 6.5"></path>
-          </svg>
-        </div>
-        <h2>已通过验证，可以上网了</h2>
-        <p class="muted">现在可以关闭此页面</p>
-      </section>
+    <section id="view-success" class="view center hidden">
+      <div class="ok-circle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 12.5l5 5L20 6.5"></path>
+        </svg>
+      </div>
+      <h2>已通过验证，可以上网了</h2>
+      <p class="sub" id="success-desc">现在可以关闭此页面</p>
+    </section>
 
-      <section id="view-error" class="view hidden center">
-        <div class="err-circle">!</div>
-        <h2 id="error-title">无法上网</h2>
-        <p id="error-desc" class="muted"></p>
-        <button id="back" type="button" class="ghost">返回重试</button>
-      </section>
-    </div>
-    <div class="footer">域启 · 仅限已授权的访客使用</div>
+    <section id="view-error" class="view center hidden">
+      <div class="err-circle">!</div>
+      <h2 id="error-title">暂时无法上网</h2>
+      <p class="sub" id="error-desc"></p>
+      <button class="ghost" id="back" type="button">返回重试</button>
+    </section>
+
+    <div class="conn" id="conn-info">正在获取连接信息…</div>
   </div>
+  <div class="footer" id="footer">域启 · 仅限已授权的访客使用</div>
+</div>
 
 <script>
 (function () {
-  var mode = 'PASSWORD';
-  var polling = null;
-  var busy = false;
+  var MODE = 'PASSWORD';
+  var VERSION = '1.0.2';
+  var NAME_LIMIT = 20;
+  var state = {
+    busy: false,
+    polling: null,
+    pendingSince: 0,
+    waitTimer: null,
+    pollCount: 0,
+    cooldown: 0,
+    cooldownTimer: null
+  };
 
   function $(id) { return document.getElementById(id); }
 
-  function show(name) {
-    ['form', 'pending', 'success', 'error'].forEach(function (key) {
+  function view(name) {
+    ['loading', 'form', 'pending', 'success', 'error'].forEach(function (key) {
       var el = $('view-' + key);
       if (el) el.classList.toggle('hidden', key !== name);
     });
   }
 
-  function setBusy(value) {
-    busy = value;
-    var btn = $('submit');
-    btn.disabled = value;
-    btn.textContent = value ? '提交中…' : (mode === 'APPROVAL' ? '申请上网' : '连接上网');
+  function setError(message) {
+    $('form-error').textContent = message || '';
+    $('nickname').setAttribute('aria-invalid', message && /昵称/.test(message) ? 'true' : 'false');
+    $('password').setAttribute('aria-invalid', message && /密码/.test(message) ? 'true' : 'false');
   }
 
-  function request(url, options) {
-    return fetch(url, options || {}).then(function (response) {
-      if (!response.ok && response.status !== 204) throw new Error('HTTP ' + response.status);
-      return response.json();
+  function clearError() { setError(''); }
+
+  function nameLength(value) {
+    try { return Array.from(value).length; } catch (e) { return value.length; }
+  }
+
+  function nickname() { return ($('nickname').value || '').replace(/[\r\n\t]/g, ' ').trim(); }
+
+  function updateCounter() {
+    var value = $('nickname').value || '';
+    var count = nameLength(value);
+    var counter = $('name-counter');
+    counter.textContent = count + '/' + NAME_LIMIT;
+    counter.classList.toggle('over', count > NAME_LIMIT);
+    if (count > NAME_LIMIT) {
+      var chars = Array.from(value).slice(0, NAME_LIMIT).join('');
+      $('nickname').value = chars;
+    }
+  }
+
+  function api(url, options) {
+    return new Promise(function (resolve, reject) {
+      var finished = false;
+      var timer = setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        reject(new Error('timeout'));
+      }, 9000);
+
+      fetch(url, options || {})
+        .then(function (response) {
+          return response.text().then(function (text) {
+            return { status: response.status, ok: response.ok, text: text };
+          });
+        })
+        .then(function (res) {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          if (!res.ok && res.status !== 204) {
+            reject(new Error('HTTP ' + res.status));
+            return;
+          }
+          var data = {};
+          try { data = res.text ? JSON.parse(res.text) : {}; } catch (e) { data = {}; }
+          resolve(data);
+        })
+        .catch(function (error) {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          reject(error);
+        });
     });
+  }
+
+  function setBusy(value) {
+    state.busy = value;
+    var button = $('submit');
+    button.disabled = value;
+    button.classList.toggle('loading', value);
+    $('submit-text').textContent = value
+      ? '提交中…'
+      : (MODE === 'APPROVAL' ? '申请上网' : '连接上网');
   }
 
   function loadConfig() {
-    return request('/api/config').then(function (config) {
-      mode = config.mode === 'APPROVAL' ? 'APPROVAL' : 'PASSWORD';
-      $('pwd-group').classList.toggle('hidden', mode === 'APPROVAL');
-      $('submit').textContent = mode === 'APPROVAL' ? '申请上网' : '连接上网';
+    return api('/api/config').then(function (config) {
+      MODE = config.mode === 'APPROVAL' ? 'APPROVAL' : 'PASSWORD';
+      if (config.version) VERSION = String(config.version);
+      $('mode-badge').textContent = MODE === 'APPROVAL' ? '管理员审批' : '共享密码';
+      $('pwd-group').classList.toggle('hidden', MODE === 'APPROVAL');
+      $('form-title').textContent = MODE === 'APPROVAL' ? '提交申请，等待管理员放行' : '输入密码，立即上网';
+      $('form-desc').textContent = MODE === 'APPROVAL'
+        ? '昵称可以随意填写，管理员会在设备列表中看到「昵称 · 设备型号」，通过后自动放行。'
+        : '昵称可以随意填写，管理员会在设备列表中看到「昵称 · 设备型号」；输入密码即可上网。';
+      $('submit-text').textContent = MODE === 'APPROVAL' ? '申请上网' : '连接上网';
+      $('nickname').placeholder = '例如：小王的小米手机';
+      updateConn(config);
+      $('footer').textContent = '域启门户 v' + VERSION + ' · 仅限已授权的访客使用';
     }).catch(function () {
-      // 保持默认密码模式，不打断用户
+      $('weak-tip').classList.remove('hidden');
+      updateConn({});
     });
   }
 
-  function nickname() {
-    return ($('nickname').value || '').trim();
+  function updateConn(config) {
+    var parts = [];
+    if (config.gateway) parts.push('网关 ' + config.gateway);
+    if (config.ip) parts.push('本机 ' + config.ip);
+    parts.push(config.dns ? 'DNS 引导已启用' : 'DNS 引导未启用');
+    $('conn-info').textContent = parts.join(' · ');
   }
 
-  function showError(message) {
-    $('error-title').textContent = '无法上网';
-    $('error-desc').textContent = message || '网络异常，请重试';
-    show('error');
+  function showPending() {
+    state.pendingSince = state.pendingSince || Date.now();
+    view('pending');
+    stopPoll();
+    startPoll();
+    startWaitTimer();
+  }
+
+  function startWaitTimer() {
+    stopWaitTimer();
+    function tick() {
+      if (!state.pendingSince) return;
+      var elapsed = Math.floor((Date.now() - state.pendingSince) / 1000);
+      var minutes = Math.floor(elapsed / 60);
+      var seconds = elapsed % 60;
+      $('wait-time').textContent = '已等待 ' +
+        (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+    }
+    tick();
+    state.waitTimer = setInterval(tick, 1000);
+  }
+
+  function stopWaitTimer() {
+    if (state.waitTimer) {
+      clearInterval(state.waitTimer);
+      state.waitTimer = null;
+    }
   }
 
   function stopPoll() {
-    if (polling) {
-      clearInterval(polling);
-      polling = null;
+    if (state.polling) {
+      clearInterval(state.polling);
+      state.polling = null;
     }
   }
 
   function startPoll() {
-    if (polling) return;
-    polling = setInterval(function () {
-      request('/api/status').then(function (result) {
-        if (result.status === 'APPROVED') {
-          applyStatus('APPROVED');
-        } else if (result.status === 'REJECTED') {
-          applyStatus('REJECTED', '管理员已拒绝本次申请');
-        }
-      }).catch(function () {
-        // 单次网络波动时继续轮询
-      });
-    }, 2000);
+    if (state.polling) return;
+    state.pollCount = 0;
+    pollOnce();
+    schedulePoll();
   }
 
-  function applyStatus(status, message) {
+  function schedulePoll() {
+    stopPoll();
+    state.pollCount += 1;
+    var interval = 2000;
+    if (state.pollCount > 90) interval = 8000;
+    else if (state.pollCount > 40) interval = 4000;
+    else if (state.pollCount > 20) interval = 3000;
+    state.polling = setTimeout(function () {
+      pollOnce();
+      if (state.polling) schedulePoll();
+    }, interval);
+  }
+
+  function pollOnce() {
+    api('/api/status').then(function (result) {
+      if (result.status === 'APPROVED') {
+        applyStatus(result);
+      } else if (result.status === 'REJECTED') {
+        applyStatus(result, '管理员拒绝了本次申请');
+      } else if (result.status === 'NONE' || result.status === 'ERROR') {
+        // 申请记录消失时回到表单，避免一直转圈
+        stopPoll();
+        stopWaitTimer();
+        state.pendingSince = 0;
+        view('form');
+      }
+    }).catch(function () {
+      // 网络抖动继续轮询
+    });
+  }
+
+  function applyStatus(result, fallbackMessage) {
+    var status = result && result.status ? result.status : 'NONE';
     if (status === 'APPROVED') {
       stopPoll();
-      show('success');
-    } else if (status === 'PENDING') {
-      show('pending');
-      startPoll();
-    } else if (status === 'REJECTED') {
+      stopWaitTimer();
+      state.pendingSince = 0;
+      var name = result && result.name ? String(result.name) : '';
+      $('success-desc').textContent = name
+        ? '欢迎，' + name + '。现在可以关闭此页面。'
+        : '现在可以关闭此页面。';
+      view('success');
+      return true;
+    }
+    if (status === 'PENDING') {
+      showPending();
+      return false;
+    }
+    if (status === 'REJECTED') {
       stopPoll();
-      showError(message || '管理员已拒绝本次申请');
-    } else if (status === 'ERROR') {
-      showError(message || '网络异常，请重试');
-    } else {
-      stopPoll();
-      show('form');
+      stopWaitTimer();
+      state.pendingSince = 0;
+      showError(fallbackMessage || (result && result.message) || '管理员拒绝了本次申请');
+      startCooldown(60);
+      return false;
+    }
+    if (status === 'ERROR') {
+      showError((result && result.message) || '网络异常，请重试');
+      return false;
+    }
+    view('form');
+    return false;
+  }
+
+  function showError(message) {
+    $('error-title').textContent = '暂时无法上网';
+    $('error-desc').textContent = message || '网络异常，请重试';
+    view('error');
+  }
+
+  function startCooldown(seconds) {
+    state.cooldown = seconds;
+    stopCooldown();
+    var button = $('back');
+    function tick() {
+      if (state.cooldown <= 0) {
+        button.disabled = false;
+        button.textContent = '返回重试';
+        stopCooldown();
+        return;
+      }
+      button.disabled = true;
+      button.textContent = '返回重试（' + state.cooldown + 's）';
+      state.cooldown -= 1;
+    }
+    tick();
+    state.cooldownTimer = setInterval(tick, 1000);
+  }
+
+  function stopCooldown() {
+    if (state.cooldownTimer) {
+      clearInterval(state.cooldownTimer);
+      state.cooldownTimer = null;
     }
   }
 
   function submit() {
-    if (busy) return;
+    if (state.busy) return;
+    clearError();
+
     var name = nickname();
-    if (name.length < 1 || name.length > 20) {
-      $('form-error').textContent = '请输入 1-20 个字符的昵称';
+    var length = nameLength(name);
+    if (length < 1) {
+      setError('请输入昵称（1-' + NAME_LIMIT + ' 个字符）');
+      $('nickname').focus();
       return;
     }
-    $('form-error').textContent = '';
+    if (length > NAME_LIMIT) {
+      setError('昵称不能超过 ' + NAME_LIMIT + ' 个字符');
+      $('nickname').focus();
+      return;
+    }
 
-    var url = '/api/login';
+    var url = '/api/request';
     var payload = { name: name };
-    if (mode === 'APPROVAL') {
-      url = '/api/request';
-    } else {
+    if (MODE === 'PASSWORD') {
+      url = '/api/login';
       var password = $('password').value || '';
       if (!password) {
-        $('form-error').textContent = '请输入密码';
+        setError('请输入上网密码');
+        $('password').focus();
         return;
       }
       payload.password = password;
     }
 
+    try { localStorage.setItem('yq_nickname', name); } catch (e) { /* 忽略 */ }
+
     setBusy(true);
-    request(url, {
+    api(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     }).then(function (result) {
-      applyStatus(result.status, result.message);
-    }).catch(function () {
-      showError('网络异常，请重试');
+      if (result.status === 'ERROR') {
+        var message = result.message || '验证失败';
+        if (/密码|昵称|频繁|字符/.test(message)) {
+          setError(message);
+          if (/密码/.test(message)) $('password').focus();
+        } else {
+          showError(message);
+        }
+        return;
+      }
+      state.pendingSince = result.status === 'PENDING' ? Date.now() : 0;
+      applyStatus(result);
+    }).catch(function (error) {
+      if (error && error.message === 'timeout') {
+        showError('连接门户超时，请确认仍连接着热点后重试');
+      } else {
+        showError('无法连接门户，请确认仍连接着热点');
+      }
     }).then(function () {
       setBusy(false);
     });
   }
 
+  function restoreName() {
+    try {
+      var saved = localStorage.getItem('yq_nickname');
+      if (saved && !$('nickname').value) {
+        $('nickname').value = String(saved).slice(0, NAME_LIMIT);
+        updateCounter();
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
   $('submit').addEventListener('click', submit);
-  $('back').addEventListener('click', function () {
-    stopPoll();
-    show('form');
-    loadConfig();
+  $('nickname').addEventListener('input', function () {
+    updateCounter();
+    clearError();
   });
-  $('password').addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') submit();
+  $('nickname').addEventListener('compositionstart', function () {
+    // 中文输入法组合期间不截断，避免打断候选词
+    state.composing = true;
+  });
+  $('nickname').addEventListener('compositionend', function () {
+    state.composing = false;
+    updateCounter();
   });
   $('nickname').addEventListener('keydown', function (event) {
     if (event.key === 'Enter') submit();
   });
+  $('password').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') submit();
+  });
+  $('password').addEventListener('input', function () {
+    if ($('password').getAttribute('aria-invalid') === 'true') clearError();
+  });
 
-  loadConfig();
-  request('/api/status').then(function (result) {
-    if (result.status === 'APPROVED') show('success');
-    else if (result.status === 'PENDING') applyStatus('PENDING');
+  $('eye').addEventListener('click', function () {
+    var input = $('password');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    $('eye-open').classList.toggle('hidden', !showing);
+    $('eye-off').classList.toggle('hidden', showing);
+    $('eye').setAttribute('aria-pressed', showing ? 'false' : 'true');
+    $('eye').setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+    input.focus();
+  });
+
+  $('refresh-status').addEventListener('click', function () {
+    pollOnce();
+  });
+
+  $('cancel-pending').addEventListener('click', function () {
+    stopPoll();
+    stopWaitTimer();
+    state.pendingSince = 0;
+    view('form');
+    loadConfig();
+  });
+
+  $('back').addEventListener('click', function () {
+    if (state.cooldown > 0) return;
+    stopPoll();
+    stopWaitTimer();
+    stopCooldown();
+    state.pendingSince = 0;
+    clearError();
+    view('form');
+    loadConfig();
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && state.pendingSince) pollOnce();
+  });
+
+  window.addEventListener('online', function () {
+    if (state.pendingSince) pollOnce();
+  });
+
+  restoreName();
+  updateCounter();
+
+  Promise.all([
+    loadConfig(),
+    api('/api/status').catch(function () { return {}; })
+  ]).then(function (results) {
+    var status = results[1] || {};
+    if (status.status === 'APPROVED') {
+      applyStatus(status);
+    } else if (status.status === 'PENDING') {
+      state.pendingSince = Date.now();
+      showPending();
+    } else {
+      view('form');
+    }
   }).catch(function () {
-    // 首次状态读取失败时保持表单
+    view('form');
   });
 })();
 </script>
