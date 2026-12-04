@@ -6,6 +6,12 @@ import com.yuqi.portal.session.SessionStatus
 data class UiState(
     val rootGranted: Boolean = false,
     val rootMessage: String = "正在检测 root 权限…",
+    val activationMode: ActivationMode = ActivationMode.ROOT,
+    val shellReady: Boolean = false,
+    val shellStatus: String = "未检测",
+    val shizukuInstalled: Boolean = false,
+    val shizukuAuthorized: Boolean = false,
+    val newDevice: NewDeviceAlert? = null,
     val hotspot: HotspotInfo? = null,
     val scanning: Boolean = true,
     val iptablesReady: Boolean = false,
@@ -35,10 +41,26 @@ data class UiState(
     val firewallInstalled: Boolean = false,
     val redirectMode: String = "none",
     val dnsReady: Boolean = false,
+    val dnsQueries: Long = 0L,
     val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
     val deviceCount: Int get() = devices.size
+    /** 只有 root 模式可以改 iptables。 */
+    val firewallCapable: Boolean get() = activationMode == ActivationMode.ROOT && rootGranted
+}
+
+/** 新设备接入 / 申请上网时的提示事件。 */
+data class NewDeviceAlert(
+    val mac: String,
+    val ip: String,
+    val name: String,
+    val model: String,
+    val at: Long = System.currentTimeMillis(),
+    val needsApproval: Boolean = true
+) {
+    val title: String get() = if (needsApproval) "新设备申请上网" else "新设备已接入"
+    val summary: String get() = listOf(name, model).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 data class DeviceSnapshot(

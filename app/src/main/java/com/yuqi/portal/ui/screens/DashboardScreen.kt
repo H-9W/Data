@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -39,11 +39,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yuqi.portal.core.ActivationMode
 import com.yuqi.portal.core.UiState
 import com.yuqi.portal.ui.components.MetricColumn
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.StatusPill
-import com.yuqi.portal.ui.components.TrafficChart
+import com.yuqi.portal.ui.components.TrafficMpChart
 import com.yuqi.portal.ui.components.chartColors
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.util.Formatters
@@ -71,8 +72,8 @@ fun DashboardScreen(
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusPill(
-                        label = if (state.rootGranted) "Root 已授权" else "受限模式",
-                        color = if (state.rootGranted) colors.ok else colors.warn
+                        label = if (state.firewallCapable) "${state.activationMode.label} 已授权" else "受限模式",
+                        color = if (state.firewallCapable) colors.ok else colors.warn
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     val hotspot = state.hotspot
@@ -101,10 +102,14 @@ fun DashboardScreen(
                         text = "请先在系统设置中开启个人热点",
                         color = colors.danger
                     )
-                } else if (!state.rootGranted || !state.iptablesReady) {
+                } else if (!state.firewallCapable || !state.iptablesReady) {
                     Spacer(modifier = Modifier.height(10.dp))
                     AlertBanner(
-                        text = "受限模式：自动弹窗与拦截不可用，访客可手动访问门户地址",
+                        text = if (state.activationMode == ActivationMode.SHIZUKU) {
+                            "Shizuku 模式：设备与门户正常，iptables 拦截不可用（需要 root）"
+                        } else {
+                            "受限模式：自动弹窗与拦截不可用，访客可手动访问门户地址"
+                        },
                         color = colors.warn
                     )
                 }
@@ -127,12 +132,14 @@ fun DashboardScreen(
         }
 
         item {
-            val allOk = state.hotspot != null && state.rootGranted && state.portalListening &&
+            val allOk = state.hotspot != null && state.firewallCapable && state.portalListening &&
                 state.redirectMode != "none" && state.firewallInstalled &&
                 (!state.dnsHijack || state.dnsReady)
             val hint = when {
                 state.hotspot == null -> "未检测到热点：请先在系统设置中开启个人热点"
-                !state.rootGranted -> "未授权 root：自动弹窗与拦截不可用，访客可手动访问门户地址"
+                state.activationMode == ActivationMode.SHIZUKU ->
+                    "Shizuku 模式用 shell 身份读取设备，不需要 root；iptables 写入需要 root，因此不会拦截未认证设备"
+                !state.firewallCapable -> "未授权 root：自动弹窗与拦截不可用，访客可手动访问门户地址"
                 !state.portalListening -> "门户服务未运行：请在下方重新启动门户"
                 state.redirectMode == "none" -> "80 端口劫持未生效：请检查 root 与 iptables nat 支持"
                 state.dnsHijack && !state.dnsReady -> "DNS 引导未启用：上游无网络时可能不弹认证页"
@@ -267,7 +274,7 @@ fun DashboardScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                TrafficChart(
+                TrafficMpChart(
                     // 在线设备为 0（或门户已停止）时强制归零，避免残留历史曲线继续「浮动」
                     down = if (state.onlineCount == 0 || !state.running) state.downHistory.map { 0L } else state.downHistory,
                     up = if (state.onlineCount == 0 || !state.running) state.upHistory.map { 0L } else state.upHistory,
@@ -294,7 +301,7 @@ fun DashboardScreen(
                 Icon(
                     imageVector = when {
                         starting -> Icons.Filled.Refresh
-                        running -> Icons.Filled.Stop
+                        running -> Icons.Filled.Close
                         else -> Icons.Filled.PlayArrow
                     },
                     contentDescription = null,
@@ -359,14 +366,15 @@ private fun CheckRow(label: String, value: String, ok: Boolean) {
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(96.dp)
+            modifier = Modifier.width(88.dp)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
             color = if (ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-            maxLines = 1,
+            // 接口名、网关、候选列表都可能较长，允许换行，避免内容被省略号截断
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
     }

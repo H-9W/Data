@@ -8,6 +8,7 @@ sealed class AuthOutcome {
 }
 
 interface SessionSettings {
+    val authMode: AuthMode
     fun checkPassword(pwd: String): Boolean
     fun approvedName(mac: String): String?
     fun setApproved(mac: String, name: String)
@@ -33,8 +34,13 @@ class SessionManager(
         session.status = SessionStatus.APPROVED
         session.rejectedAt = 0L
         session.lastSeen = System.currentTimeMillis()
-        settings.setApproved(session.mac, session.name.ifBlank { name.ifBlank { "访客" } })
+        val displayName = session.name.ifBlank { name.ifBlank { "访客" } }
+        settings.setApproved(session.mac, displayName)
         onApproved(session.mac, session.ip, session.name)
+        // 密码模式下登录即放行：同一 IP 下若还留有按 MAC 建键的待审批会话
+        // （登录时 MAC 缓存还没就绪，用了 "ip:xxx" 临时键），一并置为已放行，
+        // 否则管理端会继续把该设备列在「待确认」里，要求管理员再点一次。
+        approveSessionsByIpLocked(ip, displayName)
         return AuthOutcome.Ok(SessionStatus.APPROVED, "已通过验证，可以上网了")
     }
 
@@ -122,7 +128,11 @@ class SessionManager(
     fun isApproved(mac: String): Boolean = statusOf(mac) == SessionStatus.APPROVED
 
     @Synchronized
-    fun pendingCount(): Int = sessions.values.count { it.status == SessionStatus.PENDING }
+    fun pendingCount(): Int =
+        // 共享密码模式下没有「待管理员确认」这个概念：访客自己输入密码即可上网，
+        // 未经认证的设备只能算「待登录」，不能进入待审批队列。
+        if (settings.authMode == AuthMode.PASSWORD) 0
+        else sessions.values.count { it.status == SessionStatus.PENDING }
 
     @Synchronized
     fun all(): List<DeviceSession> =
@@ -147,19 +157,27 @@ class SessionManager(
             val legacy = sessions.remove("ip:$ip")
             if (legacy != null && sessions[key] == null) {
                 sessions[key] = legacy.copy(mac = key, ip = ip)
-                // 迁移期间如果已在「ip:<ip>」键下保存过放行，转到 MAC 键上，避免重复审批
-                val legacyApproved = settings.approvedName("ip:$ip")
-                if (legacyApproved != null) {
-                    settings.setApproved(key, legacyApproved)
-                    settings.removeApproved("ip:$ip")
-                    sessions[key]?.status = SessionStatus.APPROVED
-                }
             }
+            // 不管 MAC 键上是否已有会话，都把「ip:<ip>」键下保存过的放行转过来，
+            // 否则会出现「访客已用密码登录，管理端仍显示待确认」。
+            val legacyApproved = settings.approvedName("ip:$ip")
+                ?: legacy?.takeIf { it.status == SessionStatus.APPROVED }?.name
+            if (legacyApproved != null) {
+                settings.setApproved(key, legacyApproved)
+                settings.removeApproved("ip:$ip")
+                sessions[key]?.status = SessionStatus.APPROVED
+                if (sessions[key]?.name.isNullOrBlank()) sessions[key]?.name = legacyApproved
+            }
+        }
+        // 同一 IP 上已有放行会话时，新建的 MAC 会话直接继承放行状态
+        val approvedByIp = sessions.values.firstOrNull {
+            it.ip == ip && it.status == SessionStatus.APPROVED
         }
         var session = sessions[key]
         if (session == null) {
             val persisted = settings.approvedName(key)
                 ?: settings.approvedName(ip)
+                ?: approvedByIp?.name
             val now = System.currentTimeMillis()
             session = DeviceSession(
                 mac = key,
@@ -180,6 +198,20 @@ class SessionManager(
             session.name = name
         }
         return session
+    }
+
+    /** 把同一 IP 下的所有会话（含按 MAC 建键、仍待审批的那条）全部置为已放行。 */
+    private fun approveSessionsByIpLocked(ip: String, name: String) {
+        if (ip.isBlank()) return
+        val duplicated = sessions.values.filter { it.ip == ip && it.status != SessionStatus.APPROVED }
+        for (item in duplicated) {
+            item.status = SessionStatus.APPROVED
+            item.rejectedAt = 0L
+            item.lastSeen = System.currentTimeMillis()
+            if (item.name.isBlank()) item.name = name
+            settings.setApproved(item.mac, item.name)
+            onApproved(item.mac, item.ip, item.name)
+        }
     }
 
     private fun key(mac: String): String = mac.trim().lowercase(Locale.US)

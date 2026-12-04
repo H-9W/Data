@@ -8,6 +8,7 @@ import com.yuqi.portal.monitor.MonitorSnapshot
 import com.yuqi.portal.server.PortalDnsServer
 import com.yuqi.portal.server.PortalHandler
 import com.yuqi.portal.server.PortalServer
+import com.yuqi.portal.service.AlertNotifier
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.AuthOutcome
 import com.yuqi.portal.session.DeviceSession
@@ -45,7 +46,7 @@ class PortalController private constructor(context: Context) {
             }
 
         private const val HISTORY_SIZE = 60
-        private const val LOG_LIMIT = 100
+        private const val LOG_LIMIT = 240
         private const val HOTSPOT_GRACE_MS = 15_000L
         private const val RULE_CHECK_TICKS = 8
         private const val LOGIN_WINDOW_MS = 60_000L
@@ -61,7 +62,8 @@ class PortalController private constructor(context: Context) {
 
         /**
          * 从浏览器 UA 中提取真实设备名称。
-         * Android 一般能拿到型号（如 `23127PN0CC` / `MI 8`）；
+         * Android 一般能拿到型号（如 `2410DPN6CC` / `OnePlus PLK110` / `PHK110`）；
+         * 位号越靠后越可能是型号，含数字的片段优先级最高。
          * iOS 的 Safari UA 不含具体机型，只能识别到 iPhone / iPad 这一级。
          */
         fun parseDeviceModel(userAgent: String): String? {
@@ -78,12 +80,22 @@ class PortalController private constructor(context: Context) {
                     .map { it.replace(Regex("\\s+Build/.*$"), "").trim() }
                     .filter { it.isNotEmpty() }
                 val androidIdx = cleaned.indexOfFirst { it.startsWith("Android", ignoreCase = true) }
-                val candidates = if (androidIdx >= 0) cleaned.drop(androidIdx + 1) else cleaned
-                val model = candidates.firstOrNull {
-                    !LANGUAGE_TAG.matches(it) && it.uppercase(Locale.US) !in GENERIC_MODELS &&
-                        !it.startsWith("wv", ignoreCase = true)
+                val candidates = (if (androidIdx >= 0) cleaned.drop(androidIdx + 1) else cleaned)
+                    .filter { token ->
+                        !LANGUAGE_TAG.matches(token) &&
+                            token.uppercase(Locale.US) !in GENERIC_MODELS &&
+                            !token.startsWith("wv", ignoreCase = true) &&
+                            token.any { it.isLetterOrDigit() }
+                    }
+                // 含数字的片段几乎一定是型号，其次才是中文型号名
+                val best = candidates.maxByOrNull { token ->
+                    var score = 0
+                    if (token.any { it.isDigit() }) score += 10
+                    if (token.any { it.code in 0x4E00..0x9FFF }) score += 6
+                    if (token.length in 4..24) score += 3
+                    score
                 } ?: return null
-                return model.take(32)
+                return best.take(32)
             }
 
             if (ua.contains("Windows NT", ignoreCase = true)) return "Windows PC"
@@ -159,6 +171,9 @@ class PortalController private constructor(context: Context) {
 
     private val loginAttempts = ConcurrentHashMap<String, LoginAttempt>()
 
+    /** 已提示过的新设备，避免同一台设备每 2 秒弹一次。 */
+    private val alertedPending = HashSet<String>()
+
     private val sessionManager = SessionManager(
         settings,
         onApproved = { mac, ip, _ ->
@@ -204,6 +219,7 @@ class PortalController private constructor(context: Context) {
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("ip", remoteIp)
                 .put("dns", dnsServer?.isRunning == true)
+                .put("model", userAgents[remoteIp]?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }.orEmpty())
                 .toString()
         }
 
@@ -286,8 +302,16 @@ class PortalController private constructor(context: Context) {
             initialized = true
         }
         scope.launch {
-            // 在 IO 线程加载 6000+ 条机型名称，避免主线程解析 JSON 造成启动卡顿
+            // 在 IO 线程加载 9000+ 条机型名称，避免主线程解析 JSON 造成启动卡顿
             runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
+            // 激活方式：root / Shizuku，由用户在设置页选择
+            runCatching {
+                ShizukuShell.init(appContext)
+                // Shizuku 授权 / binder 变化后自动刷新，避免界面一直停在「未授权」
+                ShizukuShell.onStateChanged = { onShellStateChanged() }
+                Shell.switchTo(settings.activationMode)
+                Shell.warmUp()
+            }
             runCatching { detectEnvironment() }.onFailure { log("环境检测失败：${it.message}") }
             runCatching { startLoop() }.onFailure { log("轮询启动失败：${it.message}") }
         }
@@ -338,7 +362,7 @@ class PortalController private constructor(context: Context) {
                 // DNS 引导：未认证设备的 53 端口会被防火墙重定向到内置应答器，
                 // 保证「连上热点但上游没网」时系统仍能完成门户探测。
                 runCatching { dnsServer?.stop() }
-                val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway })
+                val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway }, onQuery = { ip -> monitor.noteIp(ip) })
                 val dnsStarted = settings.dnsHijack && dns.start()
                 dnsServer = dns
                 if (settings.dnsHijack && !dnsStarted) {
@@ -348,6 +372,13 @@ class PortalController private constructor(context: Context) {
                 running = true
                 starting = false
                 synchronized(appliedAllows) { appliedAllows.clear() }
+                // 启动瞬间已在线的设备不当作「新接入」，避免一启动就刷一串提示
+                synchronized(alertedPending) {
+                    alertedPending.clear()
+                    alertedPending.addAll(
+                        sessionManager.all().filter { it.status == SessionStatus.PENDING }.map { it.mac }
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         running = true,
@@ -371,7 +402,7 @@ class PortalController private constructor(context: Context) {
                 val fw = firewall
                 if (detected == null) {
                     setMessage("门户已启动，但未检测到热点，请开启个人热点")
-                } else if (fw != null && RootShell.isRootAvailable()) {
+                } else if (fw != null && Shell.canFirewall()) {
                     val dnsPort = if (dnsStarted) PortalDnsServer.DEFAULT_PORT else 0
                     val installed = runCatching {
                         fw.install(detected.interfaceName, detected.gatewayIp, port, dnsPort)
@@ -390,7 +421,16 @@ class PortalController private constructor(context: Context) {
                             "准入规则已安装：${detected.interfaceName} ${detected.gatewayIp} -> $port，" +
                                 "劫持=${fw.redirectMode()}，DNS=${if (fw.isDnsRedirected()) "已引导" else "未引导"}"
                         )
-                        if (fw.redirectMode() == "none") {
+                        if (fw.redirectMode() == "none" && settings.authMode == AuthMode.APPROVAL) {
+                            // 80 端口劫持没生效时，如果继续按审批名单拦截，访客既打不开门户也上不了网，
+                            // 只能干等管理员发现。这种情况下宁可先不拦截，保证「连上就能用」。
+                            runCatching { fw.uninstall() }
+                            firewallInstalled = false
+                            redirectMode = "none"
+                            synchronized(appliedAllows) { appliedAllows.clear() }
+                            log("80 端口劫持不可用，已跳过准入拦截（访客可直接上网，可手动打开门户）")
+                            setMessage("80 端口劫持未生效，已跳过准入拦截，访客可直接上网；自动弹窗不可用")
+                        } else if (fw.redirectMode() == "none") {
                             setMessage("80 端口劫持未生效，自动弹窗可能不可用，请让访客手动打开门户地址")
                         }
                     } else {
@@ -400,7 +440,13 @@ class PortalController private constructor(context: Context) {
                 } else {
                     val url = "http://${detected.gatewayIp}:$port/portal"
                     log("进入受限模式，门户地址 $url")
-                    setMessage("受限模式：无 root/iptables，自动弹窗与拦截不可用，可手动访问 $url")
+                    setMessage(
+                        if (settings.activationMode == ActivationMode.SHIZUKU) {
+                            "Shizuku 模式：门户已就绪 $url（shell 身份无法写 iptables，不做准入拦截）"
+                        } else {
+                            "受限模式：无 root/iptables，自动弹窗与拦截不可用，可手动访问 $url"
+                        }
+                    )
                 }
             } catch (t: Throwable) {
                 log("启动门户失败：${t.message}")
@@ -436,6 +482,9 @@ class PortalController private constructor(context: Context) {
                 firewallInstalled = false
                 redirectMode = "none"
                 synchronized(appliedAllows) { appliedAllows.clear() }
+                synchronized(alertedPending) { alertedPending.clear() }
+                _uiState.update { it.copy(newDevice = null) }
+                runCatching { AlertNotifier.cancel(appContext) }
                 monitor.reset()
                 _uiState.update {
                     it.copy(
@@ -467,6 +516,7 @@ class PortalController private constructor(context: Context) {
     fun approve(mac: String) {
         if (sessionManager.approve(mac)) {
             log("管理员已放行 $mac")
+            clearAlertFor(mac)
             refreshNow()
         } else {
             setMessage("未找到该设备会话")
@@ -476,9 +526,18 @@ class PortalController private constructor(context: Context) {
     fun reject(mac: String) {
         if (sessionManager.reject(mac)) {
             log("管理员已拒绝 $mac")
+            clearAlertFor(mac)
             refreshNow()
         } else {
             setMessage("未找到该设备会话")
+        }
+    }
+
+    private fun clearAlertFor(mac: String) {
+        synchronized(alertedPending) { alertedPending.remove(mac) }
+        if (_uiState.value.newDevice?.mac == mac) {
+            _uiState.update { it.copy(newDevice = null) }
+            runCatching { AlertNotifier.cancel(appContext) }
         }
     }
 
@@ -532,7 +591,7 @@ class PortalController private constructor(context: Context) {
         scope.launch {
             if (enabled) {
                 if (dnsServer?.isRunning != true) {
-                    val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway })
+                    val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway }, onQuery = { ip -> monitor.noteIp(ip) })
                     val started = running && dns.start()
                     dnsServer = dns
                     _uiState.update { it.copy(dnsReady = started) }
@@ -549,8 +608,125 @@ class PortalController private constructor(context: Context) {
         }
     }
 
-    /** 一键诊断：把门户、热点、劫持规则与 DNS 的实际状态写进日志。 */
-    fun diagnose() {
+    // ---------------- 激活方式（Root / Shizuku） ----------------
+
+    /** 切换激活方式：root 可改 iptables；Shizuku 只能读系统信息。 */
+    fun setActivationMode(mode: ActivationMode) {
+        if (settings.activationMode == mode) {
+            refreshShellStatus()
+            setMessage("当前已是 ${mode.label} 方式")
+            return
+        }
+        log("激活方式切换为 ${mode.label}")
+        settings.activationMode = mode
+        Shell.switchTo(mode)
+        if (mode == ActivationMode.SHIZUKU) ShizukuShell.init(appContext)
+        scope.launch {
+            // 从 root 切到 Shizuku 时先把已安装的拦截规则撤掉，否则无人能改回来
+            if (mode == ActivationMode.SHIZUKU) {
+                runCatching { firewall?.uninstall() }
+                firewall = null
+                firewallInstalled = false
+                redirectMode = "none"
+                synchronized(appliedAllows) { appliedAllows.clear() }
+            }
+            Shell.warmUp()
+            detectEnvironment(forceLog = true)
+            refreshShellState()
+            if (running && Shell.canFirewall()) reinstallRules()
+            setMessage(
+                when {
+                    !Shell.isReady() -> "已切换到 ${mode.label}，请先完成授权"
+                    mode == ActivationMode.SHIZUKU -> "Shizuku 已就绪：可查看设备与门户，iptables 拦截不可用"
+                    else -> "Root 已就绪，拦截规则可正常使用"
+                }
+            )
+        }
+    }
+
+    /** 申请 Shizuku 授权（Shizuku 自己的确认框，只需一次）；授权成功后自动接管状态。 */
+    fun requestShizukuPermission() {
+        val ok = ShizukuShell.requestPermission()
+        if (!ok) {
+            log("申请 Shizuku 授权失败：${ShizukuShell.lastError()}")
+            setMessage(ShizukuShell.lastError())
+            refreshShellState()
+            return
+        }
+        log("已向 Shizuku 申请授权")
+        setMessage("已在 Shizuku 中弹出授权请求，请点「允许」")
+        scope.launch {
+            // Shizuku 的授权回调可能晚于用户点击，这里主动等一会儿再刷新，避免界面停在未授权
+            val granted = ShizukuShell.awaitAuthorization(12_000)
+            if (granted) {
+                Shell.refresh()
+                detectEnvironment(forceLog = true)
+                refreshShellState()
+                setMessage("Shizuku 已授权，shell 身份可用")
+                log("Shizuku 授权成功")
+            } else {
+                refreshShellState()
+                setMessage("仍未获取 Shizuku 授权：${ShizukuShell.statusText()}")
+            }
+        }
+    }
+
+    /** 授权后重新连接 shell 身份。 */
+    fun refreshShellStatus() {
+        scope.launch {
+            // root 与 Shizuku 的缓存都重置，切回 root 后也能重新探测 su
+            runCatching { Shell.refresh() }
+            val ok = runCatching { Shell.isReady() }.getOrDefault(false)
+            detectEnvironment(forceLog = true)
+            refreshShellState()
+            log("激活状态：${activationSummary()}，shell=${if (ok) "已连接" else "未连接"}")
+            setMessage(if (ok) "${settings.activationMode.label} 已就绪" else Shell.statusText())
+        }
+    }
+
+    /** Shizuku binder / 授权状态变化时的回调（可能来自 binder 线程）。 */
+    private fun onShellStateChanged() {
+        scope.launch {
+            runCatching {
+                refreshShellState()
+                if (Shell.isReady()) {
+                    detectEnvironment()
+                    if (running && Shell.canFirewall()) reinstallRules()
+                    refreshNow()
+                }
+            }
+        }
+    }
+
+    private fun refreshShellState() {
+        val mode = settings.activationMode
+        val ready = runCatching { Shell.isReady() }.getOrDefault(false)
+        val shizukuInstalled = runCatching { ShizukuShell.isInstalled() }.getOrDefault(false)
+        val shizukuAuthorized = runCatching { ShizukuShell.isAuthorized() }.getOrDefault(false)
+        _uiState.update {
+            it.copy(
+                activationMode = mode,
+                rootGranted = Shell.canFirewall(),
+                rootMessage = if (Shell.canFirewall()) "root 权限已获取" else Shell.statusText(),
+                shellReady = ready,
+                shellStatus = Shell.statusText(),
+                shizukuInstalled = shizukuInstalled,
+                shizukuAuthorized = shizukuAuthorized,
+            )
+        }
+    }
+
+    private fun activationSummary(): String = when (settings.activationMode) {
+        ActivationMode.ROOT -> if (Shell.canFirewall()) "Root 已授权" else "Root 未授权"
+        ActivationMode.SHIZUKU -> ShizukuShell.statusText()
+    }
+
+    fun dismissNewDevice() {
+        _uiState.update { it.copy(newDevice = null) }
+        runCatching { AlertNotifier.cancel(appContext) }
+    }
+
+    /** 一键诊断：把门户、热点、劫持规则与 DNS 的实际状态写进日志。 */    fun diagnose() {
         scope.launch {
             runCatching {
                 val detection = NetworkProbe.detect(settings.overrideIface, settings.overrideGateway)
@@ -565,15 +741,17 @@ class PortalController private constructor(context: Context) {
                     "${it.interfaceName} ${it.gatewayIp}/${it.prefixLength}"
                 } ?: "未检测到"
                 log(
-                    "诊断：root=${if (RootShell.isRootAvailable()) "已授权" else "未授权"}，" +
+                    "诊断：激活=${activationSummary()}，" +
                         "热点=$hotspotText（${detection.source}），" +
                         "门户=${if (server) "运行中" else "未运行"}，80劫持=$redirect，" +
                         "准入规则=${if (installed) "已安装" else "未安装"}，" +
-                        "DNS应答=${if (dns) "运行中" else "未运行"}，DNS规则=${if (dnsRule) "已引导" else "未引导"}"
+                        "DNS应答=${if (dns) "运行中（已应答 ${dnsServer?.queries ?: 0} 次）" else "未运行"}，" +
+                        "DNS规则=${if (dnsRule) "已引导" else "未引导"}"
                 )
                 val hint = when {
                     detection.hotspot == null -> "请先在系统设置中开启个人热点"
-                    !RootShell.isRootAvailable() -> "未授权 root，自动弹窗与拦截不可用，请让访客手动访问门户地址"
+                    !Shell.isReady() -> "当前激活方式不可用（${activationSummary()}），请到设置页重新授权"
+                    !Shell.canFirewall() -> "Shizuku 是 shell 身份，无法改写 iptables：门户可打开、设备可见，但不会拦截未认证设备"
                     redirect == "none" -> "80 端口劫持未生效，请检查 root / iptables nat 支持"
                     !server -> "门户 HTTP 服务未运行，请重新启动门户"
                     !dns -> "DNS 引导未启用，弱网环境可能不弹认证页"
@@ -614,6 +792,63 @@ class PortalController private constructor(context: Context) {
         synchronized(appliedAllows) { appliedAllows.clear() }
         log("已清空所有放行记录")
         refreshNow()
+    }
+
+    /** 维护：重建 iptables 准入规则（规则被 ROM 清掉或劫持失效时用）。 */
+    fun rebuildFirewall() {
+        scope.launch {
+            val fw = firewall
+            if (!running || fw == null || hotspot == null) {
+                setMessage(
+                    if (settings.activationMode == ActivationMode.SHIZUKU) {
+                        "Shizuku 模式不修改 iptables，无需重建规则"
+                    } else {
+                        "门户未运行或缺少 root，无法重建规则"
+                    }
+                )
+                log("重建规则被跳过：门户未运行 / 无 root / 未检测到热点 / 当前为 Shizuku 模式")
+                return@launch
+            }
+            runCatching {
+                reinstallRules()
+                refreshNow()
+                if (firewallInstalled) {
+                    setMessage("准入规则已重建（劫持：$redirectMode）")
+                    log("准入规则重建完成，劫持方式=$redirectMode")
+                } else {
+                    setMessage("准入规则重建失败，请查看运行日志")
+                    log("准入规则重建失败：请检查 root 与 iptables nat 支持")
+                }
+            }.onFailure {
+                log("重建规则异常：${it.message}")
+                setMessage("重建规则异常：${it.message ?: "未知错误"}")
+            }
+        }
+    }
+
+    /** 维护：重置流量统计与设备缓存，不清除授权记录。 */
+    fun resetTrafficStats() {
+        monitor.reset()
+        _uiState.update {
+            it.copy(
+                devices = emptyList(),
+                onlineCount = 0,
+                totalUpBps = 0,
+                totalDownBps = 0,
+                totalUpBytes = 0,
+                totalDownBytes = 0,
+                upHistory = List(HISTORY_SIZE) { 0L },
+                downHistory = List(HISTORY_SIZE) { 0L }
+            )
+        }
+        log("已重置流量统计与设备缓存（授权记录保留）")
+        setMessage("流量统计已重置")
+        refreshNow()
+    }
+
+    fun clearLogs() {
+        synchronized(logLock) { logs.clear() }
+        _uiState.update { it.copy(logs = emptyList()) }
     }
 
     fun updateOverrides(iface: String?, gateway: String?) {
@@ -663,7 +898,9 @@ class PortalController private constructor(context: Context) {
                 } catch (t: Throwable) {
                     log("轮询异常：${t.message}")
                 }
-                delay(2000)
+                // 空闲（门户未运行且无在线设备）时降频，避免后台空转耗电
+                val busy = running || _uiState.value.onlineCount > 0
+                delay(if (busy) 2000 else 3500)
             }
         }
     }
@@ -813,6 +1050,9 @@ class PortalController private constructor(context: Context) {
 
         if (running) reconcileFirewall()
 
+        // 管理员审批模式：新设备接入时提醒（应用内弹窗 + 通知）
+        maybeAlertNewDevices(devices)
+
         val upHistory = appendHistory(_uiState.value.upHistory, snapshot.totalUpBps)
         val downHistory = appendHistory(_uiState.value.downHistory, snapshot.totalDownBps)
         _uiState.update {
@@ -833,6 +1073,7 @@ class PortalController private constructor(context: Context) {
                 firewallInstalled = firewallInstalled,
                 redirectMode = redirectMode,
                 dnsReady = dnsServer?.isRunning == true,
+                dnsQueries = dnsServer?.queries ?: 0,
                 lastSampleAt = now,
                 devices = devices.values.toList(),
                 onlineCount = devices.values.count { device -> device.online },
@@ -847,8 +1088,38 @@ class PortalController private constructor(context: Context) {
         }
     }
 
-    /** 返回「显示名称 to 设备型号」：别名 > 访客昵称 > UA 型号，型号在界面单独展示。 */
-    private fun displayIdentityFor(session: DeviceSession): Pair<String, String> {
+    /**
+     * 管理员审批模式：检测到新的待审批设备时提醒一次（应用内弹窗 + 通知）。
+     * 设备被放行 / 拒绝后重新计数，避免同一台设备反复打扰。
+     */
+    private fun maybeAlertNewDevices(devices: Map<String, DeviceSnapshot>) {
+        val pending = devices.values.filter {
+            it.status == SessionStatus.PENDING && it.online && it.ip.isNotBlank()
+        }
+        val keys = pending.map { it.mac }.toSet()
+        synchronized(alertedPending) {
+            alertedPending.retainAll(keys)
+        }
+        if (!running || settings.authMode != AuthMode.APPROVAL) return
+        val gatewayIp = hotspot?.gatewayIp ?: gateway
+        for (device in pending) {
+            if (device.ip == gatewayIp) continue
+            val first = synchronized(alertedPending) { alertedPending.add(device.mac) }
+            if (!first) continue
+            val alert = NewDeviceAlert(
+                mac = device.mac,
+                ip = device.ip,
+                name = device.name.ifBlank { "新设备" },
+                model = device.model,
+                needsApproval = true
+            )
+            _uiState.update { it.copy(newDevice = alert, pendingCount = sessionManager.pendingCount()) }
+            log("新设备申请上网：${alert.summary}（${alert.ip}）")
+            runCatching { AlertNotifier.notify(appContext, alert) }
+        }
+    }
+
+    /** 返回「显示名称 to 设备型号」：别名 > 访客昵称 > UA 型号，型号在界面单独展示。 */    private fun displayIdentityFor(session: DeviceSession): Pair<String, String> {
         val alias = settings.deviceAlias(session.mac)?.takeIf { it.isNotBlank() }
         val real = userAgents[session.ip]
             ?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
@@ -873,10 +1144,11 @@ class PortalController private constructor(context: Context) {
     private fun detectEnvironment(forceLog: Boolean = false) {
         lastEnvAttemptAt = System.currentTimeMillis()
         _uiState.update { it.copy(scanning = true) }
-        val root = RootShell.isRootAvailable()
-        val binary = if (root) NetworkProbe.detectIptablesBinary() else null
+        val shellReady = runCatching { Shell.isReady() }.getOrDefault(false)
+        val firewallCapable = runCatching { Shell.canFirewall() }.getOrDefault(false)
+        val binary = if (firewallCapable) NetworkProbe.detectIptablesBinary() else null
         iptablesBinary = binary ?: ""
-        val newFirewall = if (binary != null) FirewallGate(binary) else null
+        val newFirewall = if (binary != null && firewallCapable) FirewallGate(binary) else null
         if (!running) {
             firewall = newFirewall
             synchronized(appliedAllows) { appliedAllows.clear() }
@@ -890,7 +1162,7 @@ class PortalController private constructor(context: Context) {
         iface = detected?.interfaceName ?: ""
         gateway = detected?.gatewayIp ?: ""
 
-        val summary = "环境检测：root=${if (root) "已授权" else "未授权"}，iptables=${binary ?: "无"}，" +
+        val summary = "环境检测：激活=${activationSummary()}，iptables=${binary ?: "无"}，" +
             "热点=${detected?.let { "${it.interfaceName}(${it.gatewayIp})" } ?: "未检测到"}" +
             "（${detection.source}）" +
             if (detected == null && detection.candidates.isNotEmpty()) {
@@ -904,8 +1176,9 @@ class PortalController private constructor(context: Context) {
         if (forceLog) {
             setMessage(
                 when {
-                    detected != null -> "检测完成：${detected.interfaceName} ${detected.gatewayIp}"
-                    !root -> "未检测到热点；同时未获取 root 权限"
+                    detected != null && firewallCapable -> "检测完成：${detected.interfaceName} ${detected.gatewayIp}"
+                    detected != null -> "检测完成：${detected.interfaceName} ${detected.gatewayIp}（当前方式无法拦截未认证设备）"
+                    !shellReady -> "未检测到热点；${Shell.statusText()}"
                     else -> "未检测到热点，请先在系统设置中开启个人热点"
                 }
             )
@@ -913,8 +1186,13 @@ class PortalController private constructor(context: Context) {
 
         _uiState.update {
             it.copy(
-                rootGranted = root,
-                rootMessage = if (root) "root 权限已获取" else "未获取 root 权限",
+                activationMode = settings.activationMode,
+                rootGranted = firewallCapable,
+                rootMessage = if (firewallCapable) "root 权限已获取" else Shell.statusText(),
+                shellReady = shellReady,
+                shellStatus = Shell.statusText(),
+                shizukuInstalled = runCatching { ShizukuShell.isInstalled() }.getOrDefault(false),
+                shizukuAuthorized = runCatching { ShizukuShell.isAuthorized() }.getOrDefault(false),
                 hotspot = detected,
                 scanning = false,
                 starting = starting,
@@ -925,6 +1203,7 @@ class PortalController private constructor(context: Context) {
                 dnsHijack = settings.dnsHijack,
                 portalListening = portalServer?.isRunning == true,
                 dnsReady = dnsServer?.isRunning == true,
+                dnsQueries = dnsServer?.queries ?: 0,
                 firewallInstalled = firewallInstalled,
                 redirectMode = redirectMode,
                 port = settings.portalPort,
@@ -1063,10 +1342,11 @@ class PortalController private constructor(context: Context) {
     }
 
     private fun log(message: String) {
-        val line = "${Formatters.time(System.currentTimeMillis())} $message"
         android.util.Log.i("YQPortal", message)
         val snapshot = synchronized(logLock) {
-            logs.addLast(line)
+            // 同一条消息连续重复时不再堆积，避免轮询把日志刷满
+            if (logs.lastOrNull()?.endsWith(message) == true) return
+            logs.addLast("${Formatters.time(System.currentTimeMillis())}  $message")
             while (logs.size > LOG_LIMIT) logs.removeFirst()
             logs.toList()
         }

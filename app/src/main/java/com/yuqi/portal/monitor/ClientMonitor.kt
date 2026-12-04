@@ -1,7 +1,7 @@
 package com.yuqi.portal.monitor
 
 import com.yuqi.portal.core.HotspotInfo
-import com.yuqi.portal.core.RootShell
+import com.yuqi.portal.core.Shell
 import com.yuqi.portal.firewall.FirewallGate
 import java.util.Locale
 
@@ -259,7 +259,7 @@ class ClientMonitor(
     fun resolveMac(ip: String): String? {
         // 先用最近一次采样得到的 MAC，避免每次门户登录都额外拉起一次 su
         cachedMac(ip)?.let { return it }
-        val raw = RootShell.run("ip neigh show $ip 2>/dev/null; cat /proc/net/arp 2>/dev/null", 4000).stdout
+        val raw = Shell.run("ip neigh show $ip 2>/dev/null; cat /proc/net/arp 2>/dev/null", 4000).stdout
         val parsed = IptablesParser.parseNeighbors(raw) + IptablesParser.parseArpTable(raw)
         parsed.firstOrNull { it.ip == ip }?.let { return it.mac }
         return null
@@ -276,9 +276,18 @@ class ClientMonitor(
     private fun resolveIdentity(ip: String, mac: String, leases: Map<String, String>): Pair<String, String> {
         val alias = if (mac.startsWith("ip:")) null else aliasProvider(mac)
         val nickname = nameProvider(ip)
-        val autoRaw = realNameProvider(ip)?.takeIf { it.isNotBlank() } ?: leases[mac.lowercase(Locale.US)]
-        val autoName = autoRaw?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
+        val uaModel = realNameProvider(ip)?.takeIf { it.isNotBlank() }
+        // UA 型号走代号映射；DHCP 主机名再宽松一点，允许保留人可读的主机名
+        val fromUa = uaModel?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
             ?.takeIf { it.isNotBlank() }
+        val fromLease = if (uaModel == null) {
+            leases[mac.lowercase(Locale.US)]
+                ?.let { com.yuqi.portal.util.DeviceModelCatalog.displayHost(it) }
+                ?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val autoName = fromUa ?: fromLease
         val preferred = alias?.takeIf { it.isNotBlank() }
             ?: nickname?.takeIf { it.isNotBlank() }
             ?: autoName
@@ -288,7 +297,9 @@ class ClientMonitor(
     }
 
     private fun readNetworkState(): NetworkState {
-        val raw = RootShell.run(buildStateCommand(), 8000).stdout
+        // shell 未就绪（未授权 / Shizuku 未连接）时直接跳过，避免每次采样都等一个 8 秒超时
+        if (!Shell.isReady()) return NetworkState("", "", "", "")
+        val raw = Shell.run(buildStateCommand(), 8000).stdout
         if (raw.isBlank()) return NetworkState("", "", "", "")
         return NetworkState(
             neigh = raw.substringBefore(MARK_ARP),

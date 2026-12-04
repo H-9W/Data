@@ -95,10 +95,10 @@ object NetworkProbe {
     fun detectIptablesBinary(): String? {
         cachedBinary?.let { return it }
         for (candidate in listOf("iptables", "iptables-nft")) {
-            val res = RootShell.run("command -v $candidate 2>/dev/null", 4000)
+            val res = Shell.run("command -v $candidate 2>/dev/null", 4000)
             if (res.stdout.trim().isNotEmpty()) return candidate.also { cachedBinary = it }
         }
-        val fallback = RootShell.run("ls /system/bin/iptables /system/bin/iptables-nft 2>/dev/null", 4000)
+        val fallback = Shell.run("ls /system/bin/iptables /system/bin/iptables-nft 2>/dev/null", 4000)
         val names = fallback.stdout.lineSequence()
             .map { it.trim().substringAfterLast('/') }
             .filter { it == "iptables" || it == "iptables-nft" }
@@ -157,11 +157,11 @@ object NetworkProbe {
         val now = System.currentTimeMillis()
         if (now - tetherCacheAt < TETHER_CACHE_MS) return tetherCache
         tetherCacheAt = now
-        if (!RootShell.isRootAvailable()) {
+        if (!Shell.isReady()) {
             tetherCache = emptyList()
             return tetherCache
         }
-        val raw = runCatching { RootShell.run("dumpsys tethering 2>/dev/null", 5000) }
+        val raw = runCatching { Shell.run("dumpsys tethering 2>/dev/null", 5000) }
             .getOrNull()?.stdout.orEmpty()
         // 只有明确处于共享状态时才信任 dumpsys，避免把未激活的接口当成热点
         if (raw.isBlank() || !raw.contains("TETHERED", ignoreCase = true)) {
@@ -195,8 +195,8 @@ object NetworkProbe {
         val now = System.currentTimeMillis()
         if (now - ipAddrCacheAt < IP_ADDR_CACHE_MS) return ipAddrCache
         ipAddrCacheAt = now
-        ipAddrCache = if (RootShell.isRootAvailable()) {
-            RootShell.run("ip -4 addr show 2>/dev/null", 4000).stdout
+        ipAddrCache = if (Shell.isReady()) {
+            Shell.run("ip -4 addr show 2>/dev/null", 4000).stdout
         } else {
             ""
         }

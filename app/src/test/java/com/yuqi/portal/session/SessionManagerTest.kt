@@ -6,7 +6,10 @@ import org.junit.Test
 
 class SessionManagerTest {
 
-    private class FakeSettings(private val password: String = "secret") : SessionSettings {
+    private class FakeSettings(
+        private val password: String = "secret",
+        override var authMode: AuthMode = AuthMode.APPROVAL
+    ) : SessionSettings {
         val approved = LinkedHashMap<String, String>()
         val setCalls = mutableListOf<Pair<String, String>>()
         val removeCalls = mutableListOf<String>()
@@ -138,6 +141,39 @@ class SessionManagerTest {
         val sut = manager(FakeSettings())
 
         assertEquals(null, sut.remove(mac))
+    }
+
+    @Test
+    fun passwordMode_hasNoPendingQueue() {
+        val settings = FakeSettings()
+        settings.authMode = AuthMode.PASSWORD
+        val sut = manager(settings)
+
+        sut.requestAccess(ip, mac, "my-phone")
+
+        assertEquals(0, sut.pendingCount())
+    }
+
+    @Test
+    fun passwordMode_loginApprovesMacSessionCreatedEarlier() {
+        val settings = FakeSettings()
+        settings.authMode = AuthMode.PASSWORD
+        val sut = manager(settings)
+
+        // 采样先按 MAC 建键，此时还没登录
+        sut.ensureSession(mac, ip, "my-phone")
+        assertEquals(SessionStatus.PENDING, sut.statusOf(mac))
+        assertEquals(0, sut.pendingCount())
+
+        // 登录时 MAC 缓存还没就绪，按 ip:<ip> 完成认证
+        sut.authenticate(ip, "ip:$ip", "my-phone", "secret")
+
+        // 两条记录都应放行，管理端不再需要二次确认
+        assertEquals(SessionStatus.APPROVED, sut.statusOf(mac))
+        assertEquals(SessionStatus.APPROVED, sut.statusOf("ip:$ip"))
+        assertEquals(0, sut.pendingCount())
+        assertEquals("my-phone", settings.approved[normalizedMac])
+        assertEquals("my-phone", settings.approved["ip:$ip"])
     }
 
     @Test

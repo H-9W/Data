@@ -4,20 +4,27 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketAddress
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 极简 DNS 应答器：未通过认证的访客设备所有 DNS 查询都会返回本热点网关地址。
+ * 内置 DNS 应答器（1.1 升级版）。
  *
- * 为什么需要它：门户自动弹出的前提是客户端能解析 `connectivitycheck.gstatic.com`
- * 这类探测域名。热点上游没网 / 私有 DNS 时解析会失败，系统就不会判定「需要登录网络」，
- * 表现就是「连上了热点但一直不弹认证页」。把 DNS 指到网关后，探测请求一定能到达
- * 门户的 80 端口劫持规则，从而稳定弹出认证页。
+ * 未通过认证的访客设备，所有 DNS 查询都会被防火墙重定向到这里：
+ * - `A` 查询一律返回网关地址，保证 `connectivitycheck.gstatic.com` 这类
+ *   门户探测域名一定能解析成功，从而稳定弹出「登录网络」页面；
+ * - `AAAA` / `HTTPS` / `SVCB` 返回 NOERROR 空应答，强制客户端走 IPv4，
+ *   避免部分机型优先走 IPv6 绕过门户；
+ * - 支持 EDNS0：回显 OPT 记录（UDP 1232），不再因为带 OPT 的查询被丢弃；
+ * - TTL 固定 0，认证成功后不会继续吃到「域名 → 网关」的旧缓存。
  *
- * 已放行设备的 NAT 规则中提前 RETURN，因此不受影响。
+ * 已放行设备的 DNS 规则里提前 RETURN，因此不受影响。
  */
 class PortalDnsServer(
     private val gatewayProvider: () -> String,
-    private val port: Int = DEFAULT_PORT
+    private val port: Int = DEFAULT_PORT,
+    /** 收到查询时回调源 IP：让「只发了 DNS 但邻居表读不到」的设备也能出现在设备列表里。 */
+    private val onQuery: ((String) -> Unit)? = null
 ) {
 
     @Volatile
@@ -26,7 +33,21 @@ class PortalDnsServer(
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
 
+    private val queryCount = AtomicLong(0)
+    private val answerCount = AtomicLong(0)
+
+    @Volatile
+    private var lastHost: String = ""
+
+    @Volatile
+    private var lastQueryAt: Long = 0L
+
     val isRunning: Boolean get() = running
+    val queries: Long get() = queryCount.get()
+    val answers: Long get() = answerCount.get()
+    val lastQueryTime: Long get() = lastQueryAt
+
+    fun lastQueryHost(): String = lastHost
 
     fun start(): Boolean {
         if (running) return true
@@ -58,7 +79,7 @@ class PortalDnsServer(
     }
 
     private fun loop(udp: DatagramSocket) {
-        val buffer = ByteArray(1024)
+        val buffer = ByteArray(1500)
         while (running) {
             val packet = DatagramPacket(buffer, buffer.size)
             try {
@@ -68,68 +89,71 @@ class PortalDnsServer(
             }
             try {
                 val request = packet.data.copyOfRange(0, packet.length)
-                val response = buildResponse(request) ?: continue
-                udp.send(
-                    DatagramPacket(
-                        response,
-                        response.size,
-                        packet.address,
-                        packet.port
-                    )
-                )
+                val response = buildResponse(request)
+                if (response != null) {
+                    queryCount.incrementAndGet()
+                    lastQueryAt = System.currentTimeMillis()
+                    udp.send(DatagramPacket(response, response.size, packet.address, packet.port))
+                    answerCount.incrementAndGet()
+                    runCatching { onQuery?.invoke(packet.address?.hostAddress.orEmpty()) }
+                }
             } catch (_: Exception) {
                 // 单包异常不影响服务
             }
         }
     }
 
-    /** 解析 A 查询并返回网关地址；其他类型返回空应答，促使客户端回退 IPv4。 */
-    private fun buildResponse(query: ByteArray): ByteArray? {
-        if (query.size < DNS_HEADER_SIZE) return null
+    internal fun buildResponse(query: ByteArray): ByteArray? {
+        if (query.size < HEADER_SIZE) return null
         val flags = readU16(query, 2)
         val opcode = (flags shr 11) and 0x0F
-        // 只处理标准查询
         if ((flags and 0x8000) != 0 || opcode != 0) return null
         val questions = readU16(query, 4)
         if (questions != 1) return null
 
-        val nameEnd = skipName(query, DNS_HEADER_SIZE) ?: return null
+        val nameEnd = skipName(query, HEADER_SIZE) ?: return null
         if (nameEnd + 4 > query.size) return null
         val qType = readU16(query, nameEnd)
         val qClass = readU16(query, nameEnd + 2)
-        if (qClass != CLASS_IN) return null
         val questionEnd = nameEnd + 4
 
+        lastHost = readName(query, HEADER_SIZE).lowercase(Locale.US)
+
         val wantsA = qType == TYPE_A || qType == TYPE_ANY
-        val gateway = gatewayProvider()
-        val ipBytes = if (wantsA) ipv4Bytes(gateway) else null
+        val ipBytes = if (wantsA) ipv4Bytes(gatewayProvider()) else null
+
+        // 带 EDNS0 的查询要回一条 OPT，否则部分客户端会判定应答无效
+        val hasEdns = hasOptRecord(query, questionEnd)
 
         val answerCount = if (ipBytes != null) 1 else 0
-        val capacity = questionEnd + if (answerCount == 1) ANSWER_SIZE else 0
+        val optBytes = if (hasEdns) EDNS_OPT.size else 0
+        val capacity = questionEnd + (if (answerCount == 1) ANSWER_SIZE else 0) + optBytes
         val out = ByteArray(capacity)
 
-        // Header：响应 + 递归可用
         out[0] = query[0]
         out[1] = query[1]
-        writeU16(out, 2, 0x8180)
+        // QR=1, RD 跟随请求, RA=1, RCODE=0
+        val rd = flags and 0x0100
+        writeU16(out, 2, 0x8000 or rd or 0x0080)
         writeU16(out, 4, 1)
         writeU16(out, 6, answerCount)
         writeU16(out, 8, 0)
-        writeU16(out, 10, 0)
+        writeU16(out, 10, if (hasEdns) 1 else 0)
 
-        // Question 原样回显
-        System.arraycopy(query, DNS_HEADER_SIZE, out, DNS_HEADER_SIZE, questionEnd - DNS_HEADER_SIZE)
+        System.arraycopy(query, HEADER_SIZE, out, HEADER_SIZE, questionEnd - HEADER_SIZE)
 
+        var offset = questionEnd
         if (ipBytes != null) {
-            var offset = questionEnd
-            // 压缩指针指向 offset 12 的域名
             out[offset++] = 0xC0.toByte()
             out[offset++] = 0x0C
             writeU16(out, offset, TYPE_A); offset += 2
-            writeU16(out, offset, CLASS_IN); offset += 2
+            writeU16(out, offset, qClass.takeIf { it != 0 } ?: CLASS_IN); offset += 2
             writeU32(out, offset, TTL_SECONDS); offset += 4
             writeU16(out, offset, 4); offset += 2
             for (byte in ipBytes) out[offset++] = byte
+        }
+        if (hasEdns) {
+            System.arraycopy(EDNS_OPT, 0, out, offset, EDNS_OPT.size)
         }
         return out
     }
@@ -151,6 +175,37 @@ class PortalDnsServer(
             if (hops > 64) return null
         }
         return null
+    }
+
+    /** 还原域名文本，仅用于日志。 */
+    private fun readName(data: ByteArray, start: Int): String {
+        val builder = StringBuilder()
+        var offset = start
+        var guard = 0
+        while (offset < data.size && guard++ < 32) {
+            val length = data[offset].toInt() and 0xFF
+            if (length == 0) break
+            if (length and 0xC0 == 0xC0) break
+            if (length > 63) break
+            if (offset + 1 + length > data.size) break
+            if (builder.isNotEmpty()) builder.append('.')
+            builder.append(String(data, offset + 1, length, Charsets.US_ASCII))
+            offset += length + 1
+        }
+        return builder.toString()
+    }
+
+    private fun hasOptRecord(data: ByteArray, from: Int): Boolean {
+        var offset = from
+        while (offset + 11 <= data.size) {
+            val nameEnd = skipName(data, offset) ?: return false
+            if (nameEnd + 10 > data.size) return false
+            val type = readU16(data, nameEnd)
+            val length = readU16(data, nameEnd + 8)
+            if (type == TYPE_OPT) return true
+            offset = nameEnd + 10 + length
+        }
+        return false
     }
 
     private fun ipv4Bytes(value: String): ByteArray? {
@@ -183,13 +238,21 @@ class PortalDnsServer(
 
     companion object {
         const val DEFAULT_PORT = 15353
-        private const val DNS_HEADER_SIZE = 12
+        private const val HEADER_SIZE = 12
         private const val ANSWER_SIZE = 16
-        // TTL 用 0：登录成功后客户端不能继续沿用「域名 → 网关」的缓存，
-        // 否则会出现「认证成功但几十秒内上不了网」的假故障。
+        // TTL 用 0：登录成功后客户端不能继续沿用「域名 → 网关」的缓存
         private const val TTL_SECONDS = 0
         private const val TYPE_A = 1
+        private const val TYPE_OPT = 41
         private const val TYPE_ANY = 255
         private const val CLASS_IN = 1
+
+        /** 空 OPT：root name + type 41 + udp size 1232 + ttl 0 + rdlen 0。 */
+        private val EDNS_OPT = byteArrayOf(
+            0x00, 0x00, 0x29,
+            0x04, 0xD0.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00
+        )
     }
 }

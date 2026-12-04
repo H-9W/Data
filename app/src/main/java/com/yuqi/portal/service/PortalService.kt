@@ -61,6 +61,7 @@ class PortalService : Service() {
         controller = PortalController.get(this)
         runCatching { controller.init() }
         createChannel()
+        AlertNotifier.ensureChannel(this)
         val started = runCatching {
             ServiceCompat.startForeground(
                 this,

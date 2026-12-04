@@ -12,7 +12,7 @@ class SettingsStore(context: Context) : SessionSettings {
     private val prefs = context.applicationContext
         .getSharedPreferences("yq_portal", Context.MODE_PRIVATE)
 
-    var authMode: AuthMode
+    override var authMode: AuthMode
         get() = runCatching {
             AuthMode.valueOf(prefs.getString(KEY_MODE, AuthMode.PASSWORD.name) ?: AuthMode.PASSWORD.name)
         }.getOrDefault(AuthMode.PASSWORD)
@@ -47,6 +47,13 @@ class SettingsStore(context: Context) : SessionSettings {
         get() = prefs.getBoolean(KEY_DNS_HIJACK, true)
         set(value) {
             prefs.edit { putBoolean(KEY_DNS_HIJACK, value) }
+        }
+
+    /** 激活方式：root 或 Shizuku。 */
+    var activationMode: ActivationMode
+        get() = ActivationMode.parse(prefs.getString(KEY_ACTIVATION, null))
+        set(value) {
+            prefs.edit { putString(KEY_ACTIVATION, value.name) }
         }
 
     val hasCustomPassword: Boolean
@@ -126,7 +133,8 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_APPROVED = "approved_devices"
         private const val KEY_ALIASES = "device_aliases"
         private const val KEY_DNS_HIJACK = "dns_hijack"
-        private const val SEP = "\u0001"
+        private const val KEY_ACTIVATION = "activation_mode"
+                private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_PASSWORD = "12345678"
     }

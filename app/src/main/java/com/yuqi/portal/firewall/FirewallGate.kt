@@ -1,6 +1,6 @@
 package com.yuqi.portal.firewall
 
-import com.yuqi.portal.core.RootShell
+import com.yuqi.portal.core.Shell
 import com.yuqi.portal.monitor.IptablesParser
 
 /**
@@ -101,7 +101,7 @@ class FirewallGate(private val binary: String = "iptables") {
         sb.append("echo '##YQ_FWD##'; iptables -w -S FORWARD; ")
         sb.append("echo '##YQ_END##'")
 
-        val res = RootShell.run(sb.toString(), 15000)
+        val res = Shell.run(sb.toString(), 15000)
         val nat = between(res.stdout, "##YQ_NAT##", "##YQ_PRE##")
         val prerouting = between(res.stdout, "##YQ_PRE##", "##YQ_FWD##")
         val forward = between(res.stdout, "##YQ_FWD##", "##YQ_END##")
@@ -260,7 +260,7 @@ class FirewallGate(private val binary: String = "iptables") {
             append("; echo '").append(SPLIT_MARK).append("'; ")
             append(binary).append(" -w -nvxL ").append(CHAIN_DOWN)
         }
-        val raw = RootShell.run(command).stdout
+        val raw = Shell.run(command).stdout
         if (raw.isBlank()) return emptyMap<String, Long>() to emptyMap()
         val up = IptablesParser.parseChainBytes(raw.substringBefore(SPLIT_MARK))
         val down = parseChainBytesByDestination(raw.substringAfter(SPLIT_MARK, ""))
@@ -328,7 +328,7 @@ class FirewallGate(private val binary: String = "iptables") {
             append(" -w")
             for (arg in args) append(' ').append(arg)
         }
-        return RootShell.run(command)
+        return Shell.run(command)
     }
 
     /** -S 输出中精确删除包含目标链的跳转规则，兼容接口名已变化的情况。 */

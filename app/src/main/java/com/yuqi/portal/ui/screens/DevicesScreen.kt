@@ -17,7 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yuqi.portal.core.DeviceSnapshot
 import com.yuqi.portal.core.UiState
+import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.SessionStatus
 import com.yuqi.portal.ui.components.MetricColumn
 import com.yuqi.portal.ui.components.MiniTrafficChart
@@ -147,7 +148,11 @@ fun DevicesScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "设备 ${allDevices.size} · 在线 ${state.onlineCount} · 待审批 ${state.pendingCount}",
+                            text = if (state.authMode == AuthMode.PASSWORD) {
+                                "设备 ${allDevices.size} · 在线 ${state.onlineCount} · 密码模式登录即放行"
+                            } else {
+                                "设备 ${allDevices.size} · 在线 ${state.onlineCount} · 待审批 ${state.pendingCount}"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -182,7 +187,10 @@ fun DevicesScreen(
                                     text = when (option) {
                                         DeviceFilter.ALL -> "${option.label} ${allDevices.size}"
                                         DeviceFilter.ONLINE -> "${option.label} ${allDevices.count { it.online }}"
-                                        DeviceFilter.PENDING -> "${option.label} ${allDevices.count { it.status == SessionStatus.PENDING }}"
+                                        DeviceFilter.PENDING -> {
+                                            val label = if (state.authMode == AuthMode.PASSWORD) "待登录" else option.label
+                                            "$label ${allDevices.count { it.status == SessionStatus.PENDING }}"
+                                        }
                                         DeviceFilter.APPROVED -> "${option.label} ${allDevices.count { it.status == SessionStatus.APPROVED }}"
                                     }
                                 )
@@ -210,8 +218,13 @@ fun DevicesScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (allDevices.isEmpty()) {
-                            "访客连接热点并打开门户后会自动出现在这里；若一直不出现，请到仪表盘查看「门户自检」，" +
-                                "或让对方手动打开门户地址。"
+                            if (!state.shellReady) {
+                                "当前激活方式未就绪（${state.shellStatus}），只能靠门户请求发现设备。" +
+                                    "请到设置页完成授权后重试。"
+                            } else {
+                                "访客连接热点并打开门户后会自动出现在这里；若一直不出现，请到仪表盘查看「门户自检」，" +
+                                    "或让对方手动打开门户地址。"
+                            }
                         } else {
                             "切换到「全部」可以查看其它设备。"
                         },
@@ -227,6 +240,7 @@ fun DevicesScreen(
                 device = device,
                 now = now,
                 colors = colors,
+                passwordMode = state.authMode == AuthMode.PASSWORD,
                 onApprove = onApprove,
                 onReject = onReject,
                 onDisconnect = onDisconnect,
@@ -242,6 +256,7 @@ private fun DeviceCard(
     device: DeviceSnapshot,
     now: Long,
     colors: StatusColors,
+    passwordMode: Boolean,
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onDisconnect: (String) -> Unit,
@@ -259,7 +274,7 @@ private fun DeviceCard(
     val statusLabel = when {
         !device.online -> "离线"
         device.status == SessionStatus.APPROVED -> "已放行"
-        device.status == SessionStatus.PENDING -> "待审批"
+        device.status == SessionStatus.PENDING -> if (passwordMode) "待登录" else "待审批"
         device.status == SessionStatus.REJECTED -> "已拒绝"
         else -> "未登录"
     }
@@ -315,7 +330,7 @@ private fun DeviceCard(
             }
             IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
                 Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
+                    imageVector = Icons.Filled.Delete,
                     contentDescription = "移除设备",
                     tint = colors.danger
                 )
@@ -364,8 +379,11 @@ private fun DeviceCard(
         ) {
             when (device.status) {
                 SessionStatus.PENDING -> {
-                    ApproveButton(onClick = { onApprove(device.mac) }, color = colors.ok)
-                    RejectButton(onClick = { onReject(device.mac) }, color = colors.danger)
+                    // 共享密码模式由访客自己登录放行，管理端不再提供「允许/拒绝」
+                    if (!passwordMode) {
+                        ApproveButton(onClick = { onApprove(device.mac) }, color = colors.ok)
+                        RejectButton(onClick = { onReject(device.mac) }, color = colors.danger)
+                    }
                 }
 
                 SessionStatus.APPROVED -> {
@@ -430,7 +448,7 @@ private fun RemoveButton(onClick: () -> Unit, color: Color) {
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Icon(
-            imageVector = Icons.Filled.DeleteOutline,
+            imageVector = Icons.Filled.Delete,
             contentDescription = null,
             modifier = Modifier.size(16.dp),
             tint = color

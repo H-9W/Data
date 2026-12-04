@@ -1,5 +1,7 @@
 package com.yuqi.portal.ui.screens
 
+import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,15 +14,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,19 +42,41 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuqi.portal.BuildConfig
+import com.yuqi.portal.core.ActivationMode
 import com.yuqi.portal.core.UiState
 import com.yuqi.portal.session.AuthMode
+import com.yuqi.portal.ui.components.GitHubMark
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.StatusPill
 import com.yuqi.portal.ui.components.statusColors
 
 private const val GITHUB_URL = "https://github.com/H-9W/Data"
+private const val GITHUB_REPO = "H-9W/Data"
+
+/** 打开 Shizuku 本体，方便用户启动服务后回来授权。 */
+private fun openShizuku(context: android.content.Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+    if (intent == null) {
+        Toast.makeText(context, "未检测到 Shizuku 应用，请先安装并启动 Shizuku", Toast.LENGTH_SHORT).show()
+    } else {
+        runCatching { context.startActivity(intent) }
+            .onFailure { Toast.makeText(context, "无法打开 Shizuku", Toast.LENGTH_SHORT).show() }
+    }
+}
+
+private enum class LogFilter(val label: String) {
+    ALL("全部"), WARN("异常"), NORMAL("常规")
+}
 
 @Composable
 fun SettingsScreen(
@@ -60,18 +88,34 @@ fun SettingsScreen(
     onDnsHijack: (Boolean) -> Unit,
     onClearApprovals: () -> Unit,
     onStopPortal: () -> Unit,
+    onRebuildRules: () -> Unit,
+    onResetTraffic: () -> Unit,
+    onClearLogs: () -> Unit,
+    onActivationMode: (ActivationMode) -> Unit,
+    onShizukuPermission: () -> Unit,
+    onRefreshShell: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = statusColors()
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var logFilter by remember { mutableStateOf(LogFilter.ALL) }
 
     var ifaceText by remember { mutableStateOf(state.overrideIface) }
     var gatewayText by remember { mutableStateOf(state.overrideGateway) }
     LaunchedEffect(state.overrideIface) { ifaceText = state.overrideIface }
     LaunchedEffect(state.overrideGateway) { gatewayText = state.overrideGateway }
+
+    fun openRepo() {
+        runCatching { uriHandler.openUri(GITHUB_URL) }
+            .onFailure { Toast.makeText(context, "没有可用的浏览器打开链接", Toast.LENGTH_SHORT).show() }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -81,14 +125,22 @@ fun SettingsScreen(
         item {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "当前版本",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StatusPill(label = BuildConfig.VERSION_NAME, color = colors.ok)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "域启热点门户",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "热点认证门户 · 设备管理与访问控制",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    StatusPill(label = "v${BuildConfig.VERSION_NAME}", color = colors.ok)
                 }
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "本次更新",
@@ -96,39 +148,121 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                UpdateLine("在线设备为 0 时，速率曲线归零，不再残留浮动")
-                UpdateLine("门户页面升级：打开更快、小屏与键盘适配更好")
-                UpdateLine("设置页新增 GitHub 仓库入口，可直接查看源码与更新")
-                UpdateLine("启动门户提速：先开放门户，再后台应用拦截规则")
-                UpdateLine("设备卡片支持两行名称，长机型名不再被截断")
-                UpdateLine("内置机型库覆盖 Android 10–17，显示小米/红米/一加等原厂名称")
+                UpdateLine("支持 Root / Shizuku 两种激活方式，设置页一键切换")
+                UpdateLine("共享密码模式：访客密码登录成功即放行，管理端无需再确认")
+                UpdateLine("修复 Shizuku 已同意授权但管理页仍显示未授权：监听授权结果并主动刷新")
+                UpdateLine("修复从 Shizuku 切回 Root 后一直显示未授权：切换时重置 root 授权缓存")
+                UpdateLine("修复已连接设备在设备页不显示：DNS 查询来源也计入设备发现")
+                UpdateLine("审批模式下 80 端口劫持不可用时不再拦截，避免连上热点却无法上网")
             }
         }
 
         item {
             SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "激活方式",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    StatusPill(
+                        label = state.activationMode.label,
+                        color = if (state.shellReady) colors.ok else colors.warn
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.activationMode == ActivationMode.ROOT,
+                        onClick = { onActivationMode(ActivationMode.ROOT) },
+                        label = { Text("Root") }
+                    )
+                    FilterChip(
+                        selected = state.activationMode == ActivationMode.SHIZUKU,
+                        onClick = { onActivationMode(ActivationMode.SHIZUKU) },
+                        label = { Text("Shizuku") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "开源地址",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "门户源码、版本记录与最新安装包都在 GitHub 上。",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = state.shellStatus,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (state.activationMode == ActivationMode.ROOT) {
+                        "Root：可改写 iptables，自动弹窗、准入拦截与流量统计完整可用。"
+                    } else {
+                        "Shizuku：以 shell 身份读取热点与设备，无需 root；" +
+                            "iptables 写入需要 root，因此该模式下不做准入拦截（门户与设备列表照常）。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRefreshShell) { Text("重新连接") }
+                    if (state.activationMode == ActivationMode.SHIZUKU &&
+                        !state.shizukuAuthorized
+                    ) {
+                        Button(onClick = onShizukuPermission) { Text("申请授权") }
+                    }
+                }
+                if (state.activationMode == ActivationMode.SHIZUKU) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = { openShizuku(context) }) {
+                        Text("打开 Shizuku（先确认服务已启动）")
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "开源地址",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "欢迎 Star",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { runCatching { uriHandler.openUri(GITHUB_URL) } }
-                        .padding(vertical = 10.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
+                        .clickable { openRepo() }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .clickable { openRepo() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = GitHubMark,
+                            contentDescription = "打开 GitHub 仓库",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "H-9W/Data",
+                            text = GITHUB_REPO,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace,
@@ -141,11 +275,18 @@ fun SettingsScreen(
                         )
                     }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "打开 GitHub 仓库",
-                        tint = MaterialTheme.colorScheme.primary
+                        imageVector = com.yuqi.portal.ui.components.ExternalLinkMark,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "源码、版本记录与最新安装包都发布在仓库的 Releases 中，点击图标即可跳转。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -172,9 +313,9 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = if (state.authMode == AuthMode.PASSWORD) {
-                        "访客输入统一密码即可上网。"
+                        "访客输入统一密码即可上网，昵称可自行填写，管理员在设备页看到「昵称 · 机型」。"
                     } else {
-                        "访客提交申请后，需在本页设备列表中放行。"
+                        "访客提交昵称后进入待审批，需在设备页放行后才可上网。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -208,7 +349,8 @@ fun SettingsScreen(
                 Text(
                     text = when {
                         !state.dnsHijack -> "已关闭：弱网环境下访客可能收不到「登录网络」提示，需要手动打开门户地址。"
-                        state.dnsReady -> "运行中：已放行设备的 DNS 会自动绕过引导，不影响正常上网。"
+                        state.dnsReady -> "运行中：已应答 ${state.dnsQueries} 次查询，AAAA / HTTPS 返回空应答强制走 IPv4；" +
+                            "已放行设备的 DNS 会自动绕过引导，不影响正常上网。"
                         else -> "门户启动后自动生效；显示未运行时请检查端口 15353 是否被占用。"
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -315,27 +457,45 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "清空所有授权",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { showClearConfirm = true }) {
-                        Text(text = "清空", color = colors.danger)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "停止门户并恢复网络",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { showStopConfirm = true }) {
-                        Text(text = "停止", color = colors.warn)
-                    }
-                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "以下操作都只影响本机门户，不会修改系统网络设置。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                MaintenanceRow(
+                    title = "重建准入规则",
+                    desc = "80 端口劫持失效、规则被系统清理时使用",
+                    action = "重建",
+                    actionColor = MaterialTheme.colorScheme.primary,
+                    enabled = state.running,
+                    onAction = onRebuildRules
+                )
+                MaintenanceRow(
+                    title = "重置流量统计",
+                    desc = "清空设备缓存与速率曲线，保留授权记录",
+                    action = "重置",
+                    actionColor = colors.warn,
+                    enabled = true,
+                    onAction = { showResetConfirm = true }
+                )
+                MaintenanceRow(
+                    title = "清空所有授权",
+                    desc = "断开全部已放行设备，访客需重新认证",
+                    action = "清空",
+                    actionColor = colors.danger,
+                    enabled = true,
+                    onAction = { showClearConfirm = true }
+                )
+                MaintenanceRow(
+                    title = "停止门户并恢复网络",
+                    desc = "关闭 HTTP 门户并卸载 iptables 规则",
+                    action = "停止",
+                    actionColor = colors.warn,
+                    enabled = true,
+                    onAction = { showStopConfirm = true }
+                )
             }
         }
 
@@ -346,12 +506,23 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                UsageLine("1", "需在 Magisk / KernelSU 中授予本应用 root 权限。")
-                UsageLine("2", "在系统设置中手动开启个人热点，门户会读取热点接口与网关。")
-                UsageLine("3", "访客连接热点后系统会自动弹出认证页；未弹出时可让对方手动打开仪表盘上的门户地址。")
-                UsageLine("4", "不弹认证页排查：确认 root → 仪表盘「门户自检」→ 让对方关闭私有 DNS / VPN 后重连。")
-                UsageLine("5", "无 root 时自动弹窗与拦截不可用，设备统计也可能不完整。")
+                Spacer(modifier = Modifier.height(10.dp))
+                UsageHeading("快速开始")
+                UsageStep("1", "选择激活方式：Root（Magisk / KernelSU 授权一次）或 Shizuku（安装并启动 Shizuku 后点「申请授权」）。")
+                UsageStep("2", "打开系统「个人热点」，等待仪表盘显示热点接口与网关。")
+                UsageStep("3", "回到仪表盘点击「启动门户」，看到「门户运行中」即表示就绪。")
+                UsageStep("4", "把门户地址或热点名告诉访客，对方连接后会自动弹出认证页。")
+                Spacer(modifier = Modifier.height(10.dp))
+                UsageHeading("访客连不上 / 不弹认证页")
+                UsageBullet("确认仪表盘「门户自检」中的热点、HTTP 门户、80 端口劫持、准入规则全部为绿。")
+                UsageBullet("让对方关闭「私有 DNS」与 VPN，再断开重连热点。")
+                UsageBullet("仍然不弹窗时，让对方在浏览器手动打开仪表盘上的门户地址。")
+                UsageBullet("提示「无法连接该网络」多为上游本身没有网络，先确认本机可以正常上网。")
+                Spacer(modifier = Modifier.height(10.dp))
+                UsageHeading("注意事项")
+                UsageBullet("无 root 时门户仍可访问，但自动弹窗、准入拦截与流量统计会受限；Shizuku 只能补足「读设备」，改不了 iptables。")
+                UsageBullet("系统清理后台会导致门户停止，建议在电池设置中允许本应用后台运行。")
+                UsageBullet("iPhone / iPad 只能识别到设备族，Android 会显示原厂机型名称。")
             }
         }
 
@@ -363,6 +534,12 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${state.logs.size} 条",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.weight(1f))
                     StatusPill(
                         label = if (state.running) "运行中" else "已停止",
@@ -370,28 +547,90 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                val recent = state.logs.takeLast(20)
-                if (recent.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LogFilter.entries.forEach { filter ->
+                        FilterChip(
+                            selected = logFilter == filter,
+                            onClick = { logFilter = filter },
+                            label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                val filtered = remember(state.logs, logFilter) {
+                    when (logFilter) {
+                        LogFilter.ALL -> state.logs
+                        LogFilter.WARN -> state.logs.filter { isWarnLine(it) }
+                        LogFilter.NORMAL -> state.logs.filter { !isWarnLine(it) }
+                    }
+                }
+                if (filtered.isEmpty()) {
                     Text(
-                        text = "暂无日志",
+                        text = if (state.logs.isEmpty()) "暂无日志" else "当前筛选下没有日志",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
+                    val scrollState = rememberScrollState()
+                    LaunchedEffect(filtered.size) {
+                        scrollState.animateScrollTo(scrollState.maxValue)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState())
+                            .heightIn(min = 120.dp, max = 240.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .verticalScroll(scrollState)
+                    ) {
+                        Column {
+                            filtered.takeLast(120).forEach { line ->
+                                Text(
+                                    text = line,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = if (isWarnLine(line)) {
+                                        colors.danger
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (state.logs.isEmpty()) return@OutlinedButton
+                            clipboard.setText(AnnotatedString(state.logs.joinToString("\n")))
+                            Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(text = "复制全部", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onClearLogs,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = recent.joinToString("\n"),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "清空日志",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.danger
                         )
                     }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "日志实时刷新",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -419,6 +658,19 @@ fun SettingsScreen(
         )
     }
 
+    if (showResetConfirm) {
+        ConfirmDialog(
+            title = "重置流量统计？",
+            message = "将清空设备缓存、速率曲线与累计流量，已放行的设备不会断开。",
+            confirmText = "重置",
+            onDismiss = { showResetConfirm = false },
+            onConfirm = {
+                onResetTraffic()
+                showResetConfirm = false
+            }
+        )
+    }
+
     if (showStopConfirm) {
         ConfirmDialog(
             title = "停止门户并恢复网络？",
@@ -430,6 +682,43 @@ fun SettingsScreen(
                 showStopConfirm = false
             }
         )
+    }
+}
+
+@Composable
+private fun MaintenanceRow(
+    title: String,
+    desc: String,
+    action: String,
+    actionColor: androidx.compose.ui.graphics.Color,
+    enabled: Boolean,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        TextButton(onClick = onAction, enabled = enabled) {
+            Text(
+                text = action,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) actionColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -451,7 +740,18 @@ private fun UpdateLine(text: String) {
 }
 
 @Composable
-private fun UsageLine(index: String, text: String) {
+private fun UsageHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun UsageStep(index: String, text: String) {
     Row(modifier = Modifier.padding(vertical = 3.dp)) {
         Text(
             text = index,
@@ -466,6 +766,30 @@ private fun UsageLine(index: String, text: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+private fun UsageBullet(text: String) {
+    Row(modifier = Modifier.padding(vertical = 3.dp)) {
+        Text(
+            text = "·",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(12.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun isWarnLine(line: String): Boolean {
+    val keywords = listOf(
+        "失败", "错误", "异常", "未授权", "未检测", "不可用", "丢失", "拒绝", "超时", "未生效"
+    )
+    return keywords.any { line.contains(it) }
 }
 
 @Composable

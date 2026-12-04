@@ -17,13 +17,27 @@ android {
         applicationId = "com.yuqi.portal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.3"
+        versionCode = 9
+        versionName = "1.1"
     }
 
     buildTypes {
+        debug {
+            // 1.1 起开启资源与代码压缩：APK 从 ~16MB 降到 ~7MB，启动也更快
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
@@ -39,6 +53,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 }
 
@@ -55,11 +70,21 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
+    // 只依赖核心图标集；extended 会带入上万个图标，debug 包能多出 8MB+
+    implementation("androidx.compose.material:material-icons-core")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+
+    // MPAndroidChart 的 Compose 封装（图表模块）
+    implementation(files("libs/MPAndroidChart-v3.1.0.aar"))
+    // Shizuku：无 root 时以 shell 身份读取系统信息
+    implementation(files("libs/shizuku-aidl-13.1.5.aar"))
+    implementation(files("libs/shizuku-shared-13.1.5.aar"))
+    implementation(files("libs/shizuku-api-13.1.5.aar"))
+    implementation(files("libs/shizuku-provider-13.1.5.aar"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
 }
+
