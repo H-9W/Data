@@ -7,6 +7,8 @@ data class UiState(
     val rootGranted: Boolean = false,
     val rootMessage: String = "正在检测 root 权限…",
     val activationMode: ActivationMode = ActivationMode.ROOT,
+    val workerCount: Int = 1,
+    val workersLive: Int = 0,
     val shellReady: Boolean = false,
     val shellStatus: String = "未检测",
     val shizukuInstalled: Boolean = false,

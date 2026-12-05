@@ -193,6 +193,7 @@ private fun PortalApp(controller: PortalController) {
                     onActivationMode = controller::setActivationMode,
                     onShizukuPermission = controller::requestShizukuPermission,
                     onRefreshShell = controller::refreshShellStatus,
+                    onMultiCore = controller::setMultiCore,
                     modifier = contentModifier
                 )
             }

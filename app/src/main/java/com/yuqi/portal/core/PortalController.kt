@@ -318,6 +318,8 @@ class PortalController private constructor(context: Context) {
                 // Shizuku 授权 / binder 变化后自动刷新，避免界面一直停在「未授权」
                 ShizukuShell.onStateChanged = { onShellStateChanged() }
                 Shell.switchTo(settings.activationMode)
+                // 多核并行度：按已保存的配置先确定会话数量，再建立常驻会话
+                Shell.setWorkerCount(settings.workerCount)
                 Shell.warmUp()
             }
             runCatching { detectEnvironment() }.onFailure { log("环境检测失败：${it.message}") }
@@ -680,6 +682,33 @@ class PortalController private constructor(context: Context) {
     }
 
     /** 授权后重新连接 shell 身份。 */
+    /** 多核并行度：1 = 关闭（单核）。只改变我们自己的并发采集能力，不影响热点带宽。 */
+    fun setMultiCore(count: Int) {
+        val target = count.coerceIn(1, RootShell.MAX_WORKERS)
+        if (settings.workerCount == target) {
+            refreshShellStatus()
+            return
+        }
+        settings.workerCount = target
+        Shell.setWorkerCount(target)
+        _uiState.update { it.copy(workerCount = target) }
+        val label = if (target <= 1) "单核" else "${target} 核"
+        log("多核并行度调整为 $label")
+        scope.launch {
+            if (Shell.mode == ActivationMode.ROOT) {
+                runCatching { Shell.warmUp() }
+            }
+            refreshShellState()
+        }
+        setMessage(
+            when {
+                target <= 1 -> "多核已关闭，恢复单核运行"
+                Shell.mode != ActivationMode.ROOT -> "已设为 ${target} 核：切到 Root 方式后生效"
+                else -> "已开启 ${target} 核并行，正在建立常驻会话"
+            }
+        )
+    }
+
     fun refreshShellStatus() {
         scope.launch {
             // root 与 Shizuku 的缓存都重置，切回 root 后也能重新探测 su
@@ -1224,6 +1253,8 @@ class PortalController private constructor(context: Context) {
                 port = settings.portalPort,
                 authMode = settings.authMode,
                 hasCustomPassword = settings.hasCustomPassword,
+                workerCount = settings.workerCount,
+                workersLive = Shell.workerCount(),
                 overrideIface = settings.overrideIface ?: "",
                 overrideGateway = settings.overrideGateway ?: ""
             )

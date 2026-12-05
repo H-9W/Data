@@ -2,8 +2,11 @@ package com.yuqi.portal.monitor
 
 import com.yuqi.portal.core.HotspotInfo
 import com.yuqi.portal.core.Shell
+import com.yuqi.portal.core.ShellParallel
 import com.yuqi.portal.firewall.FirewallGate
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 data class DeviceSample(
     val ip: String,
@@ -77,10 +80,26 @@ class ClientMonitor(
     private var stateCache: NetworkState? = null
     private var stateCacheAt = 0L
 
+    /** 多核时把 iptables 计数放到独立线程，与热点状态读取重叠进行。 */
+    private val auxExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "yq-monitor-aux").apply { isDaemon = true }
+    }
+
     @Synchronized
     fun sample(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot {
         val now = System.currentTimeMillis()
+        // 多核：iptables 计数与热点状态并行读，两者互不依赖；单核仍按原来的顺序执行
+        val countersTask = if (firewall != null && Shell.parallelEnabled() && Shell.workerCount() > 1) {
+            runCatching { auxExecutor.submit(Callable { firewall.readCounters() }) }.getOrNull()
+        } else {
+            null
+        }
         val state = readNetworkState()
+        val counters = when {
+            countersTask != null -> runCatching { countersTask.get() }.getOrNull()
+            firewall != null -> firewall.readCounters()
+            else -> null
+        }
 
         val neighbors = LinkedHashMap<String, NeighborEntry>()
         for (entry in IptablesParser.parseNeighbors(state.neigh)) {
@@ -93,7 +112,6 @@ class ClientMonitor(
         // 系统共享状态中的客户端列表：设备仍关联热点时一直存在，不会因 ARP 过期而消失
         val tetherClients = IptablesParser.parseTetheringClients(state.tether).associateBy { it.ip }
         val leases = IptablesParser.parseLeases(state.leases)
-        val counters = firewall?.readCounters()
         val upMap = counters?.first ?: emptyMap()
         val downMap = counters?.second ?: emptyMap()
 
@@ -309,17 +327,52 @@ class ClientMonitor(
         stateCache?.let { if (now - stateCacheAt < STATE_CACHE_MS) return it }
         // shell 未就绪（未授权 / Shizuku 未连接）时直接跳过，避免每次采样都等一个 8 秒超时
         if (!Shell.isReady()) return NetworkState("", "", "", "")
+
+        // 多核：三条命令分到不同常驻会话同时跑；单核仍合成一次 su，减少往返
+        val state = if (Shell.parallelEnabled()) readStateParallel() else readStateCombined()
+        if (state.tether.isEmpty() && state.neigh.isEmpty() && state.arp.isEmpty()) return state
+        stateCache = state
+        stateCacheAt = now
+        return state
+    }
+
+    private fun readStateCombined(): NetworkState {
         val raw = Shell.run(buildStateCommand(), 8000).stdout
         if (raw.isBlank()) return NetworkState("", "", "", "")
-        val state = NetworkState(
+        return NetworkState(
             neigh = raw.substringBefore(MARK_ARP),
             arp = section(raw, MARK_ARP, MARK_TETHER),
             tether = section(raw, MARK_TETHER, MARK_LEASE),
             leases = raw.substringAfter(MARK_LEASE, "")
         )
-        stateCache = state
-        stateCacheAt = now
-        return state
+    }
+
+    private fun readStateParallel(): NetworkState {
+        val parts = ShellParallel.groupRun(
+            listOf(
+                neighCommand() to 8000L,
+                tetherCommand() to 8000L,
+                leaseCommand() to 8000L
+            )
+        )
+        val neighRaw = parts.getOrNull(0)?.stdout.orEmpty()
+        return NetworkState(
+            neigh = neighRaw.substringBefore(MARK_ARP),
+            arp = neighRaw.substringAfter(MARK_ARP, ""),
+            tether = parts.getOrNull(1)?.stdout.orEmpty(),
+            leases = parts.getOrNull(2)?.stdout.orEmpty()
+        )
+    }
+
+    private fun neighCommand(): String =
+        "ip neigh show 2>/dev/null | head -n 400; echo '$MARK_ARP'; " +
+            "cat /proc/net/arp 2>/dev/null | head -n 400"
+
+    private fun tetherCommand(): String = "dumpsys tethering 2>/dev/null"
+
+    private fun leaseCommand(): String {
+        val files = LEASE_FILES.joinToString(" ") { "\"$it\"" }
+        return "for f in $files; do [ -r \"\$f\" ] && cat \"\$f\" 2>/dev/null; done; true"
     }
 
     private fun buildStateCommand(): String {

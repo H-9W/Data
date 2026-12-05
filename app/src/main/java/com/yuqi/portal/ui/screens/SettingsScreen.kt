@@ -94,6 +94,7 @@ fun SettingsScreen(
     onActivationMode: (ActivationMode) -> Unit,
     onShizukuPermission: () -> Unit,
     onRefreshShell: () -> Unit,
+    onMultiCore: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = statusColors()
@@ -148,12 +149,12 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                UpdateLine("新增「多核运行」：可选 2–4 核，多个常驻 root 会话并行采集与放行")
+                UpdateLine("多核下邻居表 / dumpsys tethering / DHCP 租约拆成三条命令同时读，采集不再排队")
+                UpdateLine("iptables 流量计数与热点状态并行读取，2 秒轮询不再堆叠延迟")
+                UpdateLine("界面退到后台自动降频、日志不再逐条推给界面，长时间开着更省电")
+                UpdateLine("常驻通知只在文字变化时刷新；shell 读取改为增量扫描，大输出不再卡顿")
                 UpdateLine("共享密码模式：访客密码登录成功即放行，设备页不再出现「待审批」")
-                UpdateLine("性能优化：shell 读取改为增量扫描，dumpsys 输出很大时不再反复整段复制")
-                UpdateLine("性能优化：设备发现改为每 4 秒采样一次，界面退到后台时轮询自动降频")
-                UpdateLine("常驻通知只在状态变化时刷新，减少后台唤醒与耗电")
-                UpdateLine("修复 Shizuku 已同意授权但管理页仍显示未授权；切回 Root 后自动重新探测")
-                UpdateLine("修复已连接设备在设备页不显示；审批模式下劫持不可用时不再拦截")
             }
         }
 
@@ -216,6 +217,48 @@ fun SettingsScreen(
                         Text("打开 Shizuku（先确认服务已启动）")
                     }
                 }
+            }
+        }
+
+        item {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "多核运行",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    StatusPill(
+                        label = if (state.workerCount <= 1) "单核" else "${state.workerCount} 核",
+                        color = if (state.workerCount > 1 && state.workersLive > 1) colors.ok else colors.neutral
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MultiCoreOption("关闭", state.workerCount <= 1) { onMultiCore(1) }
+                    MultiCoreOption("2 核", state.workerCount == 2) { onMultiCore(2) }
+                    MultiCoreOption("3 核", state.workerCount == 3) { onMultiCore(3) }
+                    MultiCoreOption("4 核", state.workerCount == 4) { onMultiCore(4) }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (state.activationMode == ActivationMode.ROOT) {
+                        "已建立 ${state.workersLive} 个常驻 root 会话：设备发现、流量计数与放行分到不同会话并发执行，" +
+                            "采集不再互相排队，轮询更稳、更少卡顿。"
+                    } else {
+                        "当前是 Shizuku 方式，只有共享用户服务一个进程，多核设置暂不生效；切到 Root 后自动启用。"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "说明：多核加速的是本机的采集与放行链路，能消除应用自身造成的排队与卡顿；" +
+                        "热点本身的链路带宽由手机无线硬件与驱动决定，不会被进程数量倍乘。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -683,6 +726,15 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun MultiCoreOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) }
+    )
 }
 
 @Composable

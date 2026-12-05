@@ -57,6 +57,17 @@ object Shell {
         if (mode == ActivationMode.SHIZUKU) ShizukuShell.warmUp() else RootShell.warmUp()
     }
 
+    /** 多核并行度（1~4）：只对 Root 生效，Shizuku 共用一个用户服务进程。 */
+    fun setWorkerCount(count: Int) {
+        RootShell.setWorkerCount(count)
+    }
+
+    fun workerCount(): Int =
+        if (mode == ActivationMode.ROOT) RootShell.liveWorkerCount().coerceAtLeast(1) else 1
+
+    fun parallelEnabled(): Boolean =
+        mode == ActivationMode.ROOT && RootShell.targetWorkerCount() > 1
+
     fun closeSessions() {
         runCatching { RootShell.closeSession() }
         runCatching { ShizukuShell.close() }

@@ -56,6 +56,13 @@ class SettingsStore(context: Context) : SessionSettings {
             prefs.edit { putString(KEY_ACTIVATION, value.name) }
         }
 
+    /** 多核并行度：1（关闭）~4，配合 Root 使用。 */
+    var workerCount: Int
+        get() = prefs.getInt(KEY_WORKERS, 1).coerceIn(1, RootShell.MAX_WORKERS)
+        set(value) {
+            prefs.edit { putInt(KEY_WORKERS, value.coerceIn(1, RootShell.MAX_WORKERS)) }
+        }
+
     val hasCustomPassword: Boolean
         get() = prefs.contains(KEY_PASSWORD_HASH)
 
@@ -134,6 +141,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_ALIASES = "device_aliases"
         private const val KEY_DNS_HIJACK = "dns_hijack"
         private const val KEY_ACTIVATION = "activation_mode"
+        private const val KEY_WORKERS = "worker_count"
                 private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_PASSWORD = "12345678"
