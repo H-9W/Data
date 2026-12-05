@@ -33,7 +33,7 @@
   <img src="docs/screenshots/v123-live.png" width="240" alt="实时页（v1.2 真机截图）">
   <img src="docs/screenshots/v123-access.png" width="240" alt="权限页（v1.2 真机截图）">
   <img src="docs/screenshots/v12-settings.png" width="240" alt="设置页（v1.2 真机截图）">
-  <p><sub>实时 · 权限 · 设置（v1.2 全新设计语言：悬浮玻璃导航、环形在线占比、可拖动悬浮球）</sub></p>
+  <p><sub>实时 · 权限 · 设置（v1.2 全新设计语言：悬浮玻璃导航、环形在线占比）</sub></p>
 </div>
 
 应用共三个主标签：
