@@ -7,7 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.1.2-0F766E)
+![Version](https://img.shields.io/badge/version-1.1.3-0F766E)
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/H-9W/Data/total?color=0F766E)](https://github.com/H-9W/Data/releases)
 
@@ -194,6 +194,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.1.3 | 修复「密码对了还要等一会儿才通」：设备采样原先在持锁状态下执行 `dumpsys tethering`，门户登录与 iptables 放行必须排队等它跑完，现已把 IO 移出临界区，只保护内存状态；iptables 读计数不再占用放行锁（xtables `-w` 自身保证原子性）；回到应用前台立即补一次采样，不再空等下一轮；部分 ROM 限制 su 并发时按实际可用会话数自动降级并提示，避免命令一直走一次性 su 兜底 |
 | v1.1.2 | 新增「多核运行」：Root 方式可选 2–4 核，维护多个常驻 root 会话，命令按空闲会话分发，设备发现、流量计数与放行不再串行排队；多核下 `ip neigh` / `dumpsys tethering` / DHCP 租约拆成三条命令并行读取，iptables 计数与热点状态也并行取回，单轮采样耗时接近最慢的一条；会话数量变化时只增删差额，避免反复触发授权提示；界面在后台继续降频、日志不逐条推送界面、常驻通知按文字变化刷新 |
 | v1.1.1 | 性能优化：常驻 shell 的结束标记改为增量扫描，不再每次等待都复制整段输出（dumpsys 这类大输出不再产生 O(n²) 拷贝与 GC 抖动）；设备发现按 4 秒复用一次网络状态，界面退到后台时轮询间隔自动拉长到 4–6 秒，后台不再把每条日志推给界面；常驻通知只在状态文字变化时刷新（最短 4 秒）；共享密码模式下访客密码登录成功即放行，设备页不再显示「待审批」与允许 / 拒绝按钮 |
 | v1.1 | 新增 Root / Shizuku 两种激活方式，设置页一键切换；共享密码模式下访客密码登录成功即放行，管理端无需二次确认；修复 Shizuku 里已点「允许」但管理页显示未授权（补 binder 到达 / 断开与授权结果监听，申请投主线程，授权后主动刷新）；修复从 Shizuku 切回 Root 一直未授权（切换时重置 root 授权缓存）；修复 Shizuku 初始化 NoClassDefFoundError（补入 aidl 与 shared 依赖）；修复已连接设备在设备页不显示（DNS 查询来源 IP 也纳入设备发现）；审批模式下 80 端口劫持不可用时不按名单拦截，避免连上热点却无法上网；速率曲线改用 MPAndroidChart 的 Compose 封装；DNS 引导支持 EDNS0、AAAA/HTTPS 空应答强制 IPv4；代码瘦身：R8 + 资源压缩，APK 从 16.6MB 降到 4MB 以内 |
@@ -208,6 +209,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.1.3 | `Yuqi-Portal-v1.1.3.apk` |
 | v1.1.2 | `Yuqi-Portal-v1.1.2.apk` |
 | v1.1.1 | `Yuqi-Portal-v1.1.1.apk` |
 | v1.1 | `Yuqi-Portal-v1.1.apk` |

@@ -72,12 +72,25 @@ class ClientMonitor(
         val leases: String
     )
 
+    /**
+     * 采样串行锁：保证同一时刻只有一轮采样在跑（避免两轮同时累加速率历史）。
+     * 只有它包住 shell 读取，**不参与** [entries] 的互斥——
+     * 否则门户线程的 [noteIp] 会被一轮 dumpsys 卡住，访客点登录要等一两秒才响应。
+     */
+    private val sampleLock = Any()
+
+    /** 设备状态互斥锁：只保护内存结构，临界区里没有任何 IO。 */
+    private val dataLock = Any()
+
     private val entries = LinkedHashMap<String, Entry>()
     private val hiddenIps = HashSet<String>()
     private val hiddenMacs = HashSet<String>()
 
     /** 最近一次网络状态原始输出与读取时间：dumpsys 开销大，按 [STATE_CACHE_MS] 复用。 */
+    @Volatile
     private var stateCache: NetworkState? = null
+
+    @Volatile
     private var stateCacheAt = 0L
 
     /** 多核时把 iptables 计数放到独立线程，与热点状态读取重叠进行。 */
@@ -85,8 +98,10 @@ class ClientMonitor(
         Thread(runnable, "yq-monitor-aux").apply { isDaemon = true }
     }
 
-    @Synchronized
-    fun sample(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot {
+    fun sample(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot =
+        synchronized(sampleLock) { sampleLocked(hotspot, firewall) }
+
+    private fun sampleLocked(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot {
         val now = System.currentTimeMillis()
         // 多核：iptables 计数与热点状态并行读，两者互不依赖；单核仍按原来的顺序执行
         val countersTask = if (firewall != null && Shell.parallelEnabled() && Shell.workerCount() > 1) {
@@ -115,185 +130,190 @@ class ClientMonitor(
         val upMap = counters?.first ?: emptyMap()
         val downMap = counters?.second ?: emptyMap()
 
-        val allIps = LinkedHashSet<String>()
-        allIps += entries.keys
-        allIps += neighbors.keys
-        allIps += tetherClients.keys
-        allIps += upMap.keys
-        allIps += downMap.keys
+        // 以下只操作内存结构，临界区短，门户请求不会被采样拖住
+        synchronized(dataLock) {
+            val allIps = LinkedHashSet<String>()
+            allIps += entries.keys
+            allIps += neighbors.keys
+            allIps += tetherClients.keys
+            allIps += upMap.keys
+            allIps += downMap.keys
 
-        val samples = mutableListOf<DeviceSample>()
-        val dropList = mutableListOf<String>()
+            val samples = mutableListOf<DeviceSample>()
+            val dropList = mutableListOf<String>()
 
-        for (ip in allIps) {
-            val neighbor = neighbors[ip]
-            val tether = tetherClients[ip]
-            var entry = entries[ip]
+            for (ip in allIps) {
+                val neighbor = neighbors[ip]
+                val tether = tetherClients[ip]
+                var entry = entries[ip]
 
-            if (entry == null) {
-                // 只有出现在邻居表 / 系统共享列表中的设备才自动建档，避免读到无关 IP
-                if (neighbor == null && tether == null) continue
-                entry = Entry(
-                    mac = neighbor?.mac ?: tether?.mac ?: "ip:$ip",
-                    firstSeen = now,
-                    onlineSince = now,
-                    lastSeen = now,
-                    upBytes = 0L,
-                    downBytes = 0L,
-                    lastSampleAt = 0L,
-                    wasOnline = true,
-                    httpSeenAt = 0L
-                )
-                entries[ip] = entry
-            }
-
-            // 系统共享状态优先，其次 ARP 邻居
-            if (neighbor != null) entry.mac = neighbor.mac
-            if (tether != null) entry.mac = tether.mac
-
-            val httpRecent = entry.httpSeenAt > 0 && now - entry.httpSeenAt <= HTTP_ONLINE_MS
-            val online = tether != null || neighbor != null || httpRecent
-
-            // 管理员移除过的设备：保持隐藏，直到它真正离线后才解除屏蔽
-            if (isHidden(ip, entry.mac)) {
-                if (online) {
-                    entry.lastSeen = now
-                } else {
-                    hiddenIps.remove(ip)
-                    hiddenMacs.remove(normalizeMac(entry.mac))
-                    dropList += ip
+                if (entry == null) {
+                    // 只有出现在邻居表 / 系统共享列表中的设备才自动建档，避免读到无关 IP
+                    if (neighbor == null && tether == null) continue
+                    entry = Entry(
+                        mac = neighbor?.mac ?: tether?.mac ?: "ip:$ip",
+                        firstSeen = now,
+                        onlineSince = now,
+                        lastSeen = now,
+                        upBytes = 0L,
+                        downBytes = 0L,
+                        lastSampleAt = 0L,
+                        wasOnline = true,
+                        httpSeenAt = 0L
+                    )
+                    entries[ip] = entry
                 }
-                continue
+
+                // 系统共享状态优先，其次 ARP 邻居
+                if (neighbor != null) entry.mac = neighbor.mac
+                if (tether != null) entry.mac = tether.mac
+
+                val httpRecent = entry.httpSeenAt > 0 && now - entry.httpSeenAt <= HTTP_ONLINE_MS
+                val online = tether != null || neighbor != null || httpRecent
+
+                // 管理员移除过的设备：保持隐藏，直到它真正离线后才解除屏蔽
+                if (isHidden(ip, entry.mac)) {
+                    if (online) {
+                        entry.lastSeen = now
+                    } else {
+                        hiddenIps.remove(ip)
+                        hiddenMacs.remove(normalizeMac(entry.mac))
+                        dropList += ip
+                    }
+                    continue
+                }
+
+                // 换热点后旧网段的遗留记录，1 分钟后清理，避免列表长期残留
+                if (!acceptIp(ip, hotspot) && tether == null && !online && now - entry.lastSeen > STALE_FOREIGN_MS) {
+                    dropList += ip
+                    continue
+                }
+
+                if (!online && now - entry.lastSeen > OFFLINE_TTL_MS) {
+                    dropList += ip
+                    continue
+                }
+
+                if (online) {
+                    if (!entry.wasOnline) entry.onlineSince = now
+                    entry.lastSeen = now
+                }
+                entry.wasOnline = online
+
+                val up = upMap[ip] ?: 0L
+                val down = downMap[ip] ?: 0L
+                val elapsed = now - entry.lastSampleAt
+                val upBps = if (online && entry.lastSampleAt > 0) {
+                    SpeedCalculator.rate(entry.upBytes, up, elapsed)
+                } else 0L
+                val downBps = if (online && entry.lastSampleAt > 0) {
+                    SpeedCalculator.rate(entry.downBytes, down, elapsed)
+                } else 0L
+                entry.upBytes = up
+                entry.downBytes = down
+                entry.lastSampleAt = now
+
+                appendHistory(entry.upHistory, upBps)
+                appendHistory(entry.downHistory, downBps)
+
+                val identity = resolveIdentity(ip, entry.mac, leases)
+                samples += DeviceSample(
+                    ip = ip,
+                    mac = entry.mac,
+                    name = identity.first,
+                    model = identity.second,
+                    online = online,
+                    upBps = upBps,
+                    downBps = downBps,
+                    totalUp = up,
+                    totalDown = down,
+                    upHistory = entry.upHistory.toList(),
+                    downHistory = entry.downHistory.toList(),
+                    firstSeen = entry.firstSeen,
+                    onlineSince = entry.onlineSince,
+                    lastSeen = entry.lastSeen
+                )
             }
 
-            // 换热点后旧网段的遗留记录，1 分钟后清理，避免列表长期残留
-            if (!acceptIp(ip, hotspot) && tether == null && !online && now - entry.lastSeen > STALE_FOREIGN_MS) {
-                dropList += ip
-                continue
-            }
+            for (ip in dropList) entries.remove(ip)
 
-            if (!online && now - entry.lastSeen > OFFLINE_TTL_MS) {
-                dropList += ip
-                continue
-            }
-
-            if (online) {
-                if (!entry.wasOnline) entry.onlineSince = now
-                entry.lastSeen = now
-            }
-            entry.wasOnline = online
-
-            val up = upMap[ip] ?: 0L
-            val down = downMap[ip] ?: 0L
-            val elapsed = now - entry.lastSampleAt
-            val upBps = if (online && entry.lastSampleAt > 0) {
-                SpeedCalculator.rate(entry.upBytes, up, elapsed)
-            } else 0L
-            val downBps = if (online && entry.lastSampleAt > 0) {
-                SpeedCalculator.rate(entry.downBytes, down, elapsed)
-            } else 0L
-            entry.upBytes = up
-            entry.downBytes = down
-            entry.lastSampleAt = now
-
-            appendHistory(entry.upHistory, upBps)
-            appendHistory(entry.downHistory, downBps)
-
-            val identity = resolveIdentity(ip, entry.mac, leases)
-            samples += DeviceSample(
-                ip = ip,
-                mac = entry.mac,
-                name = identity.first,
-                model = identity.second,
-                online = online,
-                upBps = upBps,
-                downBps = downBps,
-                totalUp = up,
-                totalDown = down,
-                upHistory = entry.upHistory.toList(),
-                downHistory = entry.downHistory.toList(),
-                firstSeen = entry.firstSeen,
-                onlineSince = entry.onlineSince,
-                lastSeen = entry.lastSeen
+            return MonitorSnapshot(
+                devices = samples.sortedWith(compareByDescending<DeviceSample> { it.online }.thenBy { it.ip }),
+                onlineCount = samples.count { it.online },
+                totalUpBytes = samples.sumOf { it.totalUp },
+                totalDownBytes = samples.sumOf { it.totalDown },
+                totalUpBps = samples.sumOf { it.upBps },
+                totalDownBps = samples.sumOf { it.downBps }
             )
         }
-
-        for (ip in dropList) entries.remove(ip)
-
-        return MonitorSnapshot(
-            devices = samples.sortedWith(compareByDescending<DeviceSample> { it.online }.thenBy { it.ip }),
-            onlineCount = samples.count { it.online },
-            totalUpBytes = samples.sumOf { it.totalUp },
-            totalDownBytes = samples.sumOf { it.totalDown },
-            totalUpBps = samples.sumOf { it.upBps },
-            totalDownBps = samples.sumOf { it.downBps }
-        )
     }
 
     /** 门户收到 HTTP 请求时调用：即使 ARP / dumpsys 暂时读不到，设备也会立即出现在列表中。 */
-    @Synchronized
     fun noteIp(ip: String) {
         if (!isValidIpv4(ip)) return
         val now = System.currentTimeMillis()
-        val entry = entries[ip] ?: Entry(
-            mac = "ip:$ip",
-            firstSeen = now,
-            onlineSince = now,
-            lastSeen = now,
-            upBytes = 0L,
-            downBytes = 0L,
-            lastSampleAt = 0L,
-            wasOnline = true,
-            httpSeenAt = 0L
-        ).also { entries[ip] = it }
-        entry.httpSeenAt = now
-        entry.lastSeen = now
-        if (!entry.wasOnline) {
-            entry.onlineSince = now
-            entry.wasOnline = true
+        synchronized(dataLock) {
+            val entry = entries[ip] ?: Entry(
+                mac = "ip:$ip",
+                firstSeen = now,
+                onlineSince = now,
+                lastSeen = now,
+                upBytes = 0L,
+                downBytes = 0L,
+                lastSampleAt = 0L,
+                wasOnline = true,
+                httpSeenAt = 0L
+            ).also { entries[ip] = it }
+            entry.httpSeenAt = now
+            entry.lastSeen = now
+            if (!entry.wasOnline) {
+                entry.onlineSince = now
+                entry.wasOnline = true
+            }
         }
     }
 
     /** 管理员移除设备：从列表隐藏，直到该设备断线重连。 */
-    @Synchronized
     fun hide(mac: String, ip: String) {
-        if (isValidIpv4(ip)) hiddenIps += ip
-        val normalized = normalizeMac(mac)
-        if (normalized.isNotEmpty()) hiddenMacs += normalized
+        synchronized(dataLock) {
+            if (isValidIpv4(ip)) hiddenIps += ip
+            val normalized = normalizeMac(mac)
+            if (normalized.isNotEmpty()) hiddenMacs += normalized
+        }
     }
 
     /** 设备重新发起认证时解除隐藏（用户主动操作，说明它仍是活跃访客）。 */
-    @Synchronized
     fun reveal(ip: String) {
-        hiddenIps.remove(ip)
-        val mac = entries[ip]?.mac ?: "ip:$ip"
-        hiddenMacs.remove(normalizeMac(mac))
+        synchronized(dataLock) {
+            hiddenIps.remove(ip)
+            val mac = entries[ip]?.mac ?: "ip:$ip"
+            hiddenMacs.remove(normalizeMac(mac))
+        }
     }
 
     /** 只读最近一次采样得到的 MAC，不触发 root 调用。 */
-    @Synchronized
-    fun cachedMac(ip: String): String? {
+    fun cachedMac(ip: String): String? = synchronized(dataLock) {
         val mac = entries[ip]?.mac
         return if (mac.isNullOrBlank() || mac.startsWith("ip:")) null else mac
     }
 
-    @Synchronized
     fun resolveMac(ip: String): String? {
         // 先用最近一次采样得到的 MAC，避免每次门户登录都额外拉起一次 su
         cachedMac(ip)?.let { return it }
+        // shell 读取放在锁外：这一步可能几百毫秒，不能让门户请求跟着排队
         val raw = Shell.run("ip neigh show $ip 2>/dev/null; cat /proc/net/arp 2>/dev/null", 4000).stdout
         val parsed = IptablesParser.parseNeighbors(raw) + IptablesParser.parseArpTable(raw)
-        parsed.firstOrNull { it.ip == ip }?.let { return it.mac }
-        return null
+        return parsed.firstOrNull { it.ip == ip }?.mac
     }
 
-    @Synchronized
     fun reset() {
-        entries.clear()
-        hiddenIps.clear()
-        hiddenMacs.clear()
-        stateCache = null
-        stateCacheAt = 0L
+        synchronized(dataLock) {
+            entries.clear()
+            hiddenIps.clear()
+            hiddenMacs.clear()
+            stateCache = null
+            stateCacheAt = 0L
+        }
     }
 
     /** 返回「显示名称 to 设备型号」：显示名称优先昵称，型号单独带回供界面并列展示。 */

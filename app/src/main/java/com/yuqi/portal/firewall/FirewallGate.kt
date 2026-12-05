@@ -252,8 +252,11 @@ class FirewallGate(private val binary: String = "iptables") {
 
     /**
      * 一次 shell 调用读取上下行计数，避免每 2 秒执行两次 su。
+     *
+     * 这里**不加类级锁**：读计数是只读操作，而 [allow] / [install] 都要拿这把锁。
+     * 之前读计数持锁执行两条 iptables，访客点「连接上网」时就必须排队等它跑完，
+     * 表现为「密码对了也要等一两秒才通」。iptables 自身有 xtables 锁（`-w`）保证原子性。
      */
-    @Synchronized
     fun readCounters(): Pair<Map<String, Long>, Map<String, Long>> {
         val command = buildString {
             append(binary).append(" -w -nvxL ").append(CHAIN_UP)

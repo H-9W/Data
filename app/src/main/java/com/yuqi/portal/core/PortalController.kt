@@ -738,6 +738,7 @@ class PortalController private constructor(context: Context) {
     private fun refreshShellState() {
         val mode = settings.activationMode
         val ready = runCatching { Shell.isReady() }.getOrDefault(false)
+        if (ready) reconcileWorkerCount()
         val shizukuInstalled = runCatching { ShizukuShell.isInstalled() }.getOrDefault(false)
         val shizukuAuthorized = runCatching { ShizukuShell.isAuthorized() }.getOrDefault(false)
         _uiState.update {
@@ -747,10 +748,29 @@ class PortalController private constructor(context: Context) {
                 rootMessage = if (Shell.canFirewall()) "root 权限已获取" else Shell.statusText(),
                 shellReady = ready,
                 shellStatus = Shell.statusText(),
+                workerCount = settings.workerCount,
+                workersLive = Shell.workerCount(),
                 shizukuInstalled = shizukuInstalled,
                 shizukuAuthorized = shizukuAuthorized,
             )
         }
+    }
+
+    /**
+     * 部分 ROM 会限制同一应用同时开多个 su 会话（第 3、4 个直接失败）。
+     * 这里按实际建立成功的会话数自动下调，避免命令一直走「一次性 su」兜底而变慢。
+     */
+    private fun reconcileWorkerCount() {
+        if (Shell.mode != ActivationMode.ROOT) return
+        val target = settings.workerCount
+        if (target <= 1) return
+        val live = RootShell.liveWorkerCount()
+        if (live >= target) return
+        val fallback = live.coerceAtLeast(1)
+        settings.workerCount = fallback
+        Shell.setWorkerCount(fallback)
+        _uiState.update { it.copy(workerCount = fallback, workersLive = live) }
+        log("当前 ROM 只允许 $live 个 su 会话，多核已自动调整为 ${if (fallback <= 1) "单核" else "$fallback 核"}")
     }
 
     private fun activationSummary(): String = when (settings.activationMode) {
@@ -1407,6 +1427,8 @@ class PortalController private constructor(context: Context) {
         if (visible) {
             val snapshot = synchronized(logLock) { logs.toList() }
             _uiState.update { it.copy(logs = snapshot) }
+            // 回到前台立即补一次采样，不用等下一轮轮询（之前最多要空等 6 秒）
+            scope.launch { runCatching { refreshNow() } }
         }
     }
 }

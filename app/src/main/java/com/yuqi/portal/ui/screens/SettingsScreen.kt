@@ -150,11 +150,11 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 UpdateLine("新增「多核运行」：可选 2–4 核，多个常驻 root 会话并行采集与放行")
+                UpdateLine("修复访客登录要等一两秒才通：采样读 dumpsys 时不再阻塞门户登录与放行")
                 UpdateLine("多核下邻居表 / dumpsys tethering / DHCP 租约拆成三条命令同时读，采集不再排队")
-                UpdateLine("iptables 流量计数与热点状态并行读取，2 秒轮询不再堆叠延迟")
-                UpdateLine("界面退到后台自动降频、日志不再逐条推给界面，长时间开着更省电")
-                UpdateLine("常驻通知只在文字变化时刷新；shell 读取改为增量扫描，大输出不再卡顿")
-                UpdateLine("共享密码模式：访客密码登录成功即放行，设备页不再出现「待审批」")
+                UpdateLine("iptables 流量计数与热点状态并行读取；读计数不再占用放行锁")
+                UpdateLine("部分 ROM 限制 su 并发时自动按实际可用会话数降级，不再卡在一次性 su 兜底")
+                UpdateLine("回到应用前台立即刷新一次，不用空等下一轮轮询；密码模式登录即放行保持不变")
             }
         }
 
@@ -243,11 +243,15 @@ fun SettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (state.activationMode == ActivationMode.ROOT) {
-                        "已建立 ${state.workersLive} 个常驻 root 会话：设备发现、流量计数与放行分到不同会话并发执行，" +
-                            "采集不再互相排队，轮询更稳、更少卡顿。"
-                    } else {
-                        "当前是 Shizuku 方式，只有共享用户服务一个进程，多核设置暂不生效；切到 Root 后自动启用。"
+                    text = when {
+                        state.activationMode != ActivationMode.ROOT ->
+                            "当前是 Shizuku 方式，只有共享用户服务一个进程，多核设置暂不生效；切到 Root 后自动启用。"
+                        state.workerCount > 1 && state.workersLive < state.workerCount ->
+                            "当前 ROM 只允许 ${state.workersLive} 个 su 会话，已自动按实际数量运行；" +
+                                "需要更高并行度请检查 Magisk / KernelSU 的并发限制。"
+                        else ->
+                            "已建立 ${state.workersLive} 个常驻 root 会话：设备发现、流量计数与放行分到不同会话并发执行，" +
+                                "采集不再互相排队，轮询更稳、更少卡顿。"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
