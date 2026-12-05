@@ -1,33 +1,50 @@
 package com.yuqi.portal.util
 
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 object Formatters {
+
+    /**
+     * 时间格式器按线程缓存：SimpleDateFormat 构造会解析 pattern 与 locale 数据，
+     * 原先设备卡片每 2 秒为每台设备新建一次，是列表刷新时的一笔隐性主线程开销。
+     */
+    private val timeFormat = threadLocal("HH:mm:ss")
+    private val dateTimeFormat = threadLocal("MM-dd HH:mm:ss")
+    private val fullDateTimeFormat = threadLocal("yyyy-MM-dd HH:mm:ss")
+
+    private fun threadLocal(pattern: String) = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat(pattern, Locale.US)
+    }
 
     fun bytes(v: Long): String {
         val value = if (v < 0) 0 else v
         return when {
             value < 1024 -> "$value B"
-            value < 1024L * 1024 -> String.format(Locale.US, "%.1f KB", value / 1024.0)
-            value < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", value / (1024.0 * 1024))
-            else -> String.format(Locale.US, "%.1f GB", value / (1024.0 * 1024 * 1024))
+            value < 1024L * 1024 -> "${oneDecimal(value, 1024L)} KB"
+            value < 1024L * 1024 * 1024 -> "${oneDecimal(value, 1024L * 1024)} MB"
+            else -> "${oneDecimal(value, 1024L * 1024 * 1024)} GB"
         }
     }
 
     fun rate(v: Long): String = "${bytes(v)}/s"
 
+    /**
+     * 手写一位小数：避免 String.format 在每帧被调用（图表坐标轴、速率、累计流量都在热路径上）。
+     */
+    private fun oneDecimal(value: Long, unit: Long): String {
+        val tenths = (value * 10 + unit / 2) / unit
+        return "${tenths / 10}.${tenths % 10}"
+    }
+
     /** 时分秒，用于日志。 */
-    fun time(ts: Long): String = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(ts))
+    fun time(ts: Long): String = timeFormat.get()!!.format(ts)
 
     /** 月-日 时:分:秒，设备接入时间等场景使用。 */
-    fun dateTime(ts: Long): String =
-        SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(ts))
+    fun dateTime(ts: Long): String = dateTimeFormat.get()!!.format(ts)
 
     /** 完整日期时间，用于需要年份的诊断信息。 */
-    fun fullDateTime(ts: Long): String =
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(ts))
+    fun fullDateTime(ts: Long): String = fullDateTimeFormat.get()!!.format(ts)
 
     /** 时长：不足 1 分钟显示「1 分钟内」，其余按分/时/天递进。 */
     fun duration(ms: Long): String {

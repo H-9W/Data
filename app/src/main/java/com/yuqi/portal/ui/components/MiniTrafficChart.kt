@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -18,6 +19,9 @@ import kotlin.math.max
 
 /**
  * 设备卡片内的迷你双线流量图。
+ *
+ * 1.2.1 起把归一化坐标按数据缓存，并把原来两层描边（发光 + 主线）收成一层：
+ * 列表里每台设备一张图，采样刷新时省下的开销会按设备数量放大。
  */
 @Composable
 fun MiniTrafficChart(
@@ -26,71 +30,65 @@ fun MiniTrafficChart(
     modifier: Modifier = Modifier
 ) {
     val (downColor, upColor) = chartColors()
+    val peak = remember(down, up) {
+        max(1024L, (down.maxOrNull() ?: 0L).coerceAtLeast(up.maxOrNull() ?: 0L))
+    }
+    val downNorm = remember(down, peak) { normalizeMini(down, peak) }
+    val upNorm = remember(up, peak) { normalizeMini(up, peak) }
+
     Canvas(modifier = modifier.fillMaxWidth().height(40.dp)) {
-        val peak = maxOf(1024L, down.maxOrNull() ?: 0L, up.maxOrNull() ?: 0L)
-        val maxValue = peak * 1.1f
-        drawMiniSeries(down, downColor, maxValue)
-        drawMiniSeries(up, upColor, maxValue)
+        drawMiniSeries(downNorm, downColor)
+        drawMiniSeries(upNorm, upColor)
     }
 }
 
-private fun DrawScope.drawMiniSeries(values: List<Long>, color: Color, maxValue: Float) {
-    if (values.size < 2) return
-    val stepX = size.width / (values.size - 1)
-    val usableHeight = size.height * 0.86f
-    val points = values.mapIndexed { index, value ->
-        val ratio = (value / maxValue).coerceIn(0f, 1f)
-        Offset(index * stepX, size.height - ratio * usableHeight)
+/** 归一化到 0..1，y 已经反过来（1 表示贴近顶部）。 */
+private fun normalizeMini(values: List<Long>, peak: Long): FloatArray {
+    if (values.size < 2) return FloatArray(0)
+    val out = FloatArray(values.size * 2)
+    val stepX = 1f / (values.size - 1)
+    for (i in values.indices) {
+        out[i * 2] = i * stepX
+        out[i * 2 + 1] = (values[i].toFloat() / peak.toFloat()).coerceIn(0f, 1f)
+    }
+    return out
+}
+
+private fun DrawScope.drawMiniSeries(norm: FloatArray, color: Color) {
+    if (norm.size < 4) return
+    val usable = size.height * 0.86f
+    val points = ArrayList<Offset>(norm.size / 2)
+    for (i in norm.indices step 2) {
+        points.add(Offset(norm[i] * size.width, size.height - norm[i + 1] * usable))
     }
 
-    val line = smoothPath(points)
+    val line = Path()
+    line.moveTo(points[0].x, points[0].y)
+    for (i in 0 until points.size - 1) {
+        val p1 = points[i]
+        val p2 = points[i + 1]
+        line.quadraticTo(p1.x, p1.y, (p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
+    }
+    line.lineTo(points.last().x, points.last().y)
 
     val area = Path().apply {
         addPath(line)
         lineTo(points.last().x, size.height)
-        lineTo(points.first().x, size.height)
+        lineTo(points[0].x, size.height)
         close()
     }
     drawPath(
         path = area,
         brush = Brush.verticalGradient(
-            colors = listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0f)),
+            colors = listOf(color.copy(alpha = 0.20f), color.copy(alpha = 0f)),
             startY = 0f,
             endY = size.height
         )
     )
-
-    drawPath(
-        path = line,
-        color = color.copy(alpha = 0.20f),
-        style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    )
     drawPath(
         path = line,
         color = color,
-        style = Stroke(
-            width = 1.6.dp.toPx(),
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
+        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
     drawCircle(color = color, radius = 2.dp.toPx(), center = points.last())
-}
-
-/** Catmull-Rom 转三次贝塞尔，得到平滑曲线（供迷你图使用）。 */
-internal fun smoothPath(points: List<Offset>): Path {
-    val path = Path()
-    if (points.isEmpty()) return path
-    path.moveTo(points.first().x, points.first().y)
-    if (points.size == 1) return path
-    for (i in 0 until points.size - 1) {
-        val p0 = points[if (i > 0) i - 1 else i]
-        val p1 = points[i]
-        val p2 = points[i + 1]
-        val p3 = points[if (i + 2 < points.size) i + 2 else i + 1]
-        val c1 = Offset(p1.x + (p2.x - p0.x) / 6f, p1.y + (p2.y - p0.y) / 6f)
-        val c2 = Offset(p2.x - (p3.x - p1.x) / 6f, p2.y - (p3.y - p1.y) / 6f)
-        path.cubicTo(c1.x, c1.y, c2.x, c2.y, p2.x, p2.y)
-    }
-    return path
 }

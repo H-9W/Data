@@ -1,0 +1,260 @@
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6f5;
+    --bg-tint: #e6f4ef;
+    --card: #ffffff;
+    --card-soft: #f3f7f5;
+    --card-soft-2: #ecf2f0;
+    --text: #101817;
+    --muted: #5d6b67;
+    --line: #e3e9e7;
+    --accent: #0e9f86;
+    --accent-strong: #0b7f6c;
+    --accent-soft: #d8f2ea;
+    --accent-ink: #04372f;
+    --danger: #c0392b;
+    --danger-soft: #fbecea;
+    --ok: #12805c;
+    --warn: #9a6413;
+    --warn-soft: #fbf1e0;
+    --shadow: 0 20px 44px -30px rgba(8, 42, 37, .38);
+    --shadow-button: 0 12px 26px -16px rgba(14, 159, 134, .55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1110;
+      --bg-tint: #10201d;
+      --card: #151c1a;
+      --card-soft: #1c2523;
+      --card-soft-2: #202a28;
+      --text: #e6ebe9;
+      --muted: #a2b0ac;
+      --line: #2a3331;
+      --accent: #56dcc1;
+      --accent-strong: #7de6d0;
+      --accent-soft: #0d3a32;
+      --accent-ink: #b9f2e5;
+      --danger: #ff7a6b;
+      --danger-soft: #3a1a16;
+      --ok: #45d9a0;
+      --warn: #f2b457;
+      --warn-soft: #33260f;
+      --shadow: 0 20px 44px -30px rgba(0, 0, 0, .8);
+      --shadow-button: 0 12px 26px -18px rgba(86, 220, 193, .35);
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { min-height: 100%; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(26px, env(safe-area-inset-bottom));
+    display: flex;
+    background:
+      radial-gradient(880px 420px at 50% -14%, var(--bg-tint), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: .1px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow-y: auto;
+  }
+  /* auto 外边距：内容超过一屏时从顶部开始滚动，而不是被 flex 居中裁掉 */
+  .wrap { width: 100%; max-width: 440px; margin: auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 30px;
+    padding: 22px 20px 20px;
+    box-shadow: var(--shadow);
+  }
+  /* 状态条：轻量胶囊，替代原来散落的圆点 + 文字 */
+  .topbar {
+    display: flex; align-items: center; gap: 8px;
+    margin: 0 0 20px; padding: 8px 12px;
+    background: var(--card-soft); border-radius: 999px;
+    font-size: 12px; color: var(--muted);
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px rgba(18, 128, 92, .16);
+    flex: none;
+  }
+  .badge {
+    margin-left: auto; padding: 3px 10px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 11px; font-weight: 700; letter-spacing: .2px;
+  }
+  .brand { display: flex; align-items: center; gap: 13px; margin-bottom: 22px; }
+  .mark {
+    width: 48px; height: 48px; border-radius: 17px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(150deg, var(--accent), var(--accent-strong));
+    color: #fff; font-size: 22px; font-weight: 700;
+    box-shadow: 0 12px 22px -14px var(--accent);
+  }
+  .brand h1 {
+    margin: 0; font-size: 20px; font-weight: 700;
+    letter-spacing: -.2px; line-height: 1.25;
+  }
+  .brand p { margin: 5px 0 0; font-size: 12.5px; color: var(--muted); }
+  .view { animation: fade .26s cubic-bezier(.22, .8, .3, 1); }
+  .hidden { display: none !important; }
+  .lead { margin: 0 0 6px; font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
+  .sub { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
+  .field { margin-top: 20px; }
+  .field-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 9px; }
+  label { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: .2px; }
+  .counter {
+    margin-left: auto; font-size: 11.5px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .counter.over { color: var(--danger); font-weight: 700; }
+  input[type="text"], input[type="password"] {
+    width: 100%; padding: 15px 16px; font-size: 16px; line-height: 1.3;
+    color: var(--text); background: var(--card-soft);
+    border: 1.5px solid transparent; border-radius: 16px;
+    outline: none; appearance: none;
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+  }
+  input::placeholder { color: var(--muted); opacity: .65; }
+  input:focus {
+    border-color: var(--accent); background: var(--card);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+  input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+  .pwd-wrap { position: relative; }
+  .pwd-wrap input { padding-right: 54px; }
+  .eye {
+    position: absolute; top: 50%; right: 9px; transform: translateY(-50%);
+    width: 38px; height: 38px; padding: 0; margin: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent; border: 0; border-radius: 12px;
+    color: var(--muted); cursor: pointer; box-shadow: none;
+  }
+  .eye:active { background: var(--accent-soft); }
+  .eye svg { width: 19px; height: 19px; }
+  button { font: inherit; }
+  .primary {
+    position: relative; width: 100%; margin-top: 24px; padding: 16px 18px;
+    font-size: 16px; font-weight: 700; color: #fff; cursor: pointer;
+    background: var(--accent);
+    border: 0; border-radius: 18px;
+    box-shadow: var(--shadow-button);
+    transition: transform .12s ease, opacity .2s ease, box-shadow .2s ease;
+  }
+  .primary:active { transform: scale(.985); }
+  .primary:disabled { opacity: .55; cursor: default; box-shadow: none; }
+  .primary .spin {
+    display: none; width: 15px; height: 15px; margin-right: 8px;
+    border: 2px solid rgba(255, 255, 255, .45); border-top-color: #fff;
+    border-radius: 50%; vertical-align: middle; animation: spin .9s linear infinite;
+  }
+  .primary.loading .spin { display: inline-block; }
+  .ghost {
+    width: 100%; margin-top: 10px; padding: 14px 16px;
+    font-size: 14px; font-weight: 600; color: var(--accent); cursor: pointer;
+    background: var(--card-soft); border: 1.5px solid transparent;
+    border-radius: 16px; box-shadow: none;
+  }
+  .ghost:active { background: var(--accent-soft); }
+  .ghost:disabled { opacity: .45; cursor: default; }
+  .ghost.plain { background: transparent; border-color: var(--line); color: var(--muted); }
+  .err { min-height: 18px; margin: 10px 2px 0; font-size: 13px; line-height: 1.5; color: var(--danger); }
+  .notice {
+    margin-top: 14px; padding: 11px 13px; border-radius: 14px;
+    background: var(--warn-soft); color: var(--warn);
+    font-size: 12px; line-height: 1.65;
+  }
+  .center { text-align: center; }
+  .center h2 { margin: 18px 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -.2px; }
+  .spinner {
+    width: 46px; height: 46px; margin: 10px auto 0; border-radius: 50%;
+    border: 3px solid var(--accent-soft); border-top-color: var(--accent);
+    animation: spin 1s linear infinite;
+  }
+  .ok-circle, .err-circle {
+    width: 64px; height: 64px; margin: 6px auto 0; border-radius: 22px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .ok-circle { background: var(--accent-soft); color: var(--accent); }
+  .err-circle { background: var(--danger-soft); color: var(--danger); font-size: 28px; font-weight: 700; }
+  .ok-circle svg { width: 32px; height: 32px; }
+  .wait-time {
+    display: inline-block; margin-top: 12px; padding: 6px 14px;
+    border-radius: 999px; background: var(--card-soft); color: var(--muted);
+    font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .conn {
+    margin-top: 16px; padding: 11px 13px; border-radius: 14px;
+    background: var(--card-soft);
+    color: var(--muted); font-size: 11.5px; line-height: 1.75;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    word-break: break-all;
+  }
+  .footer {
+    margin-top: 14px; text-align: center;
+    font-size: 11px; color: var(--muted); opacity: .85;
+  }
+  .banner {
+    margin-bottom: 14px; padding: 10px 13px; border-radius: 14px;
+    background: var(--danger-soft); color: var(--danger);
+    font-size: 12px; line-height: 1.6;
+  }
+  .panel {
+    margin-top: 18px; padding: 15px 15px 13px; border-radius: 20px;
+    background: var(--card-soft); border: 1px solid transparent;
+  }
+  .panel h3 {
+    margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel h3::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent); flex: none;
+  }
+  .panel ul { margin: 0; padding-left: 16px; }
+  .panel li { margin: 4px 0; font-size: 12px; line-height: 1.75; color: var(--muted); }
+  .panel li b { color: var(--accent); font-weight: 600; }
+  .info-row {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 10px; font-size: 12px; line-height: 1.95;
+  }
+  .info-row > span:first-child { flex: none; color: var(--muted); }
+  .info-row > span:last-child {
+    text-align: right; color: var(--text); word-break: break-all;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  .faq { margin-top: 2px; }
+  .faq details { padding: 10px 0; border-top: 1px solid var(--line); }
+  .faq details:first-of-type { border-top: 0; padding-top: 2px; }
+  .faq summary {
+    display: flex; align-items: center; gap: 9px; cursor: pointer;
+    font-size: 12.5px; font-weight: 600; color: var(--text);
+    list-style: none; outline: none;
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::before {
+    content: '+'; flex: none; width: 17px; height: 17px; border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 12px; font-weight: 700; line-height: 1;
+  }
+  .faq details[open] summary::before { content: '−'; }
+  .faq p { margin: 8px 0 0 26px; font-size: 12px; line-height: 1.75; color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fade { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 360px) {
+    .card { padding: 20px 16px 16px; border-radius: 26px; }
+    .brand h1 { font-size: 18px; }
+    .primary { font-size: 15px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  }

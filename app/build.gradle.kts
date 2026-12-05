@@ -17,8 +17,8 @@ android {
         applicationId = "com.yuqi.portal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.1.3"
+        versionCode = 18
+        versionName = "1.2"
     }
 
     buildTypes {
@@ -38,6 +38,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 用 debug 签名，使 release 包能直接覆盖安装到同一台机器上的 debug 版本，
+            // 不必卸载（卸载会丢热点配置与已放行设备）。debuggable=false 才是流畅度的关键：
+            // debug 包里 ART 基本不做 AOT 编译，界面首帧全靠解释执行。
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -75,9 +79,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
-    // MPAndroidChart 的 Compose 封装（图表模块）
-    implementation(files("libs/MPAndroidChart-v3.1.0.aar"))
-    // Shizuku：无 root 时以 shell 身份读取系统信息
+   // Shizuku：无 root 时以 shell 身份读取系统信息
     implementation(files("libs/shizuku-aidl-13.1.5.aar"))
     implementation(files("libs/shizuku-shared-13.1.5.aar"))
     implementation(files("libs/shizuku-api-13.1.5.aar"))
@@ -87,6 +89,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+
+
+
 
 
 

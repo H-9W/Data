@@ -22,8 +22,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -118,6 +122,27 @@ class PortalController private constructor(context: Context) {
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /**
+     * 供根布局订阅的轻量事件流：提示条 / 新设备弹窗。
+     * 根布局不再直接收集 [uiState]，每 2 秒的采样就不会带动底部导航与整个 Scaffold 重组。
+     */
+    val events: StateFlow<UiEvents> = _uiState
+        .map { it.toEvents() }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, _uiState.value.toEvents())
+
+    /** 设置页专用切片：只随设置项变化而发射，与流量采样无关。 */
+    val settingsView: StateFlow<SettingsView> = _uiState
+        .map { it.toSettingsView() }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, _uiState.value.toSettingsView())
+
+    /** 底部导航的待处理角标：只在数量变化时发射。 */
+    val pendingBadge: StateFlow<Int> = _uiState
+        .map { it.pendingCount }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, 0)
 
     private val logLock = Any()
     private val logs = ArrayDeque<String>()

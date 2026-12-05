@@ -17,6 +17,9 @@ local.properties
 .workbuddy/
 .trae/
 
+# 工具中间产物（机型库抓取缓存等）
+tools/cache/
+
 # 系统文件
 .DS_Store
 Thumbs.db

@@ -1,8 +1,14 @@
 package com.yuqi.portal.core
 
+import androidx.compose.runtime.Immutable
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.SessionStatus
 
+/**
+ * 单一状态源。所有字段只通过 [copy] 替换，列表字段本身不再被原地修改，
+ * 因此可以安全地标记为 [Immutable] —— Compose 才能跳过「参数没变」的子树。
+ */
+@Immutable
 data class UiState(
     val rootGranted: Boolean = false,
     val rootMessage: String = "正在检测 root 权限…",
@@ -48,11 +54,13 @@ data class UiState(
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
     val deviceCount: Int get() = devices.size
+
     /** 只有 root 模式可以改 iptables。 */
     val firewallCapable: Boolean get() = activationMode == ActivationMode.ROOT && rootGranted
 }
 
 /** 新设备接入 / 申请上网时的提示事件。 */
+@Immutable
 data class NewDeviceAlert(
     val mac: String,
     val ip: String,
@@ -65,6 +73,7 @@ data class NewDeviceAlert(
     val summary: String get() = listOf(name, model).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
+@Immutable
 data class DeviceSnapshot(
     val mac: String,
     val ip: String,
@@ -85,3 +94,70 @@ data class DeviceSnapshot(
     /** 最后一次在线的时间。 */
     val lastSeen: Long = 0L
 )
+
+/**
+ * 应用级事件：只包含需要根级处理的瞬时信息（提示条、新设备弹窗）。
+ * 根布局订阅它，就不会因为每 2 秒的流量采样而整棵树重组。
+ */
+@Immutable
+data class UiEvents(
+    val message: String? = null,
+    val newDevice: NewDeviceAlert? = null
+)
+
+/**
+ * 设置页的专用切片：只含设置相关字段。
+ * 流量、设备速率、日志等高频字段不进来，设置页在自己打开时基本不会重组。
+ */
+@Immutable
+data class SettingsView(
+    val activationMode: ActivationMode = ActivationMode.ROOT,
+    val shellReady: Boolean = false,
+    val shellStatus: String = "未检测",
+    val shizukuInstalled: Boolean = false,
+    val shizukuAuthorized: Boolean = false,
+    val workerCount: Int = 1,
+    val workersLive: Int = 0,
+    val authMode: AuthMode = AuthMode.PASSWORD,
+    val hasCustomPassword: Boolean = false,
+    val dnsHijack: Boolean = true,
+    val dnsReady: Boolean = false,
+    val dnsQueries: Long = 0L,
+    val overrideIface: String = "",
+    val overrideGateway: String = "",
+    val hotspot: HotspotInfo? = null,
+    val running: Boolean = false,
+    val pendingCount: Int = 0,
+    val iptablesReady: Boolean = false,
+    val firewallInstalled: Boolean = false,
+    val redirectMode: String = "none",
+    val detectionSource: String = "",
+    val logCount: Int = 0
+)
+
+fun UiState.toSettingsView(): SettingsView = SettingsView(
+    activationMode = activationMode,
+    shellReady = shellReady,
+    shellStatus = shellStatus,
+    shizukuInstalled = shizukuInstalled,
+    shizukuAuthorized = shizukuAuthorized,
+    workerCount = workerCount,
+    workersLive = workersLive,
+    authMode = authMode,
+    hasCustomPassword = hasCustomPassword,
+    dnsHijack = dnsHijack,
+    dnsReady = dnsReady,
+    dnsQueries = dnsQueries,
+    overrideIface = overrideIface,
+    overrideGateway = overrideGateway,
+    hotspot = hotspot,
+    running = running,
+    pendingCount = pendingCount,
+    iptablesReady = iptablesReady,
+    firewallInstalled = firewallInstalled,
+    redirectMode = redirectMode,
+    detectionSource = detectionSource,
+    logCount = logs.size
+)
+
+fun UiState.toEvents(): UiEvents = UiEvents(message = message, newDevice = newDevice)

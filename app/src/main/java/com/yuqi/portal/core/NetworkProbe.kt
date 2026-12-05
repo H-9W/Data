@@ -1,9 +1,11 @@
 package com.yuqi.portal.core
 
+import androidx.compose.runtime.Immutable
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Collections
 
+@Immutable
 data class HotspotInfo(
     val interfaceName: String,
     val gatewayIp: String,
