@@ -148,12 +148,12 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                UpdateLine("支持 Root / Shizuku 两种激活方式，设置页一键切换")
-                UpdateLine("共享密码模式：访客密码登录成功即放行，管理端无需再确认")
-                UpdateLine("修复 Shizuku 已同意授权但管理页仍显示未授权：监听授权结果并主动刷新")
-                UpdateLine("修复从 Shizuku 切回 Root 后一直显示未授权：切换时重置 root 授权缓存")
-                UpdateLine("修复已连接设备在设备页不显示：DNS 查询来源也计入设备发现")
-                UpdateLine("审批模式下 80 端口劫持不可用时不再拦截，避免连上热点却无法上网")
+                UpdateLine("共享密码模式：访客密码登录成功即放行，设备页不再出现「待审批」")
+                UpdateLine("性能优化：shell 读取改为增量扫描，dumpsys 输出很大时不再反复整段复制")
+                UpdateLine("性能优化：设备发现改为每 4 秒采样一次，界面退到后台时轮询自动降频")
+                UpdateLine("常驻通知只在状态变化时刷新，减少后台唤醒与耗电")
+                UpdateLine("修复 Shizuku 已同意授权但管理页仍显示未授权；切回 Root 后自动重新探测")
+                UpdateLine("修复已连接设备在设备页不显示；审批模式下劫持不可用时不再拦截")
             }
         }
 

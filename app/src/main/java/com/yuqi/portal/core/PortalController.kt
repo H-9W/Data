@@ -53,6 +53,10 @@ class PortalController private constructor(context: Context) {
         private const val LOGIN_MAX_ATTEMPTS = 8
         private const val PROBE_LOG_INTERVAL_MS = 15_000L
         private const val NAME_LIMIT = 20
+        private const val BUSY_INTERVAL_MS = 2_000L
+        private const val IDLE_INTERVAL_MS = 3_500L
+        private const val BACKGROUND_BUSY_INTERVAL_MS = 4_000L
+        private const val BACKGROUND_IDLE_INTERVAL_MS = 6_000L
 
         private val LANGUAGE_TAG = Regex("^[a-z]{2}(-[A-Z]{2})?$")
         private val GENERIC_MODELS = setOf(
@@ -153,6 +157,10 @@ class PortalController private constructor(context: Context) {
 
     @Volatile
     private var initialized = false
+
+    /** 界面是否处于前台：后台时降频轮询，减少 su 调用与电量消耗。 */
+    @Volatile
+    private var uiVisible = false
 
     private var loopJob: Job? = null
     private var portalServer: PortalServer? = null
@@ -898,9 +906,16 @@ class PortalController private constructor(context: Context) {
                 } catch (t: Throwable) {
                     log("轮询异常：${t.message}")
                 }
-                // 空闲（门户未运行且无在线设备）时降频，避免后台空转耗电
+                // 空闲（门户未运行且无在线设备）时降频；界面退到后台时进一步降频，
+                // 避免应用在后台仍按 2 秒一次拉起 su 读 dumpsys。
                 val busy = running || _uiState.value.onlineCount > 0
-                delay(if (busy) 2000 else 3500)
+                val interval = when {
+                    uiVisible && busy -> BUSY_INTERVAL_MS
+                    uiVisible -> IDLE_INTERVAL_MS
+                    busy -> BACKGROUND_BUSY_INTERVAL_MS
+                    else -> BACKGROUND_IDLE_INTERVAL_MS
+                }
+                delay(interval)
             }
         }
     }
@@ -1348,8 +1363,19 @@ class PortalController private constructor(context: Context) {
             if (logs.lastOrNull()?.endsWith(message) == true) return
             logs.addLast("${Formatters.time(System.currentTimeMillis())}  $message")
             while (logs.size > LOG_LIMIT) logs.removeFirst()
-            logs.toList()
-        }
+            // 后台时不重建 UI 快照，回到前台由 setUiVisible 一次性补齐
+            if (uiVisible) logs.toList() else null
+        } ?: return
         _uiState.update { it.copy(logs = snapshot) }
+    }
+
+    /** 界面前后台切换：后台不再把每条日志推给 Compose，回到前台时一次补齐。 */
+    fun setUiVisible(visible: Boolean) {
+        if (uiVisible == visible) return
+        uiVisible = visible
+        if (visible) {
+            val snapshot = synchronized(logLock) { logs.toList() }
+            _uiState.update { it.copy(logs = snapshot) }
+        }
     }
 }

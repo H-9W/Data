@@ -67,6 +67,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        PortalController.get(this).setUiVisible(true)
+    }
+
+    override fun onPause() {
+        PortalController.get(this).setUiVisible(false)
+        super.onPause()
+    }
 }
 
 private enum class PortalTab(val label: String, val icon: ImageVector) {

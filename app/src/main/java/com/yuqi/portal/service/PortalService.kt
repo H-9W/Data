@@ -39,6 +39,8 @@ class PortalService : Service() {
         private const val CHANNEL_ID = "portal_status"
         private const val CHANNEL_NAME = "门户运行状态"
         private const val NOTIFICATION_ID = 1001
+        /** 常驻通知的最小刷新间隔：状态文字没变时完全不刷新，避免每 2 秒重绘通知。 */
+        private const val NOTIFY_MIN_INTERVAL_MS = 4_000L
 
         fun start(context: Context) {
             val intent = Intent(context, PortalService::class.java).setAction(ACTION_START)
@@ -55,6 +57,8 @@ class PortalService : Service() {
     private lateinit var controller: PortalController
     private var collectJob: Job? = null
     private var stopRequested = false
+    private var lastSignature: String = ""
+    private var lastNotifyAt: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -79,8 +83,17 @@ class PortalService : Service() {
             stopSelf()
             return
         }
+        lastSignature = notificationSignature(controller.uiState.value)
+        lastNotifyAt = System.currentTimeMillis()
         collectJob = scope.launch {
             controller.uiState.collect { state ->
+                // 文字没变化就不重绘通知；有变化也最多 4 秒刷新一次
+                val signature = notificationSignature(state)
+                if (signature == lastSignature) return@collect
+                val now = System.currentTimeMillis()
+                if (now - lastNotifyAt < NOTIFY_MIN_INTERVAL_MS) return@collect
+                lastSignature = signature
+                lastNotifyAt = now
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(
                         this@PortalService,
@@ -97,6 +110,9 @@ class PortalService : Service() {
             }
         }
     }
+
+    private fun notificationSignature(state: UiState): String =
+        "${state.running}|${state.onlineCount}|${state.totalDownBps}|${state.totalUpBps}"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         runCatching {

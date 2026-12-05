@@ -73,6 +73,10 @@ class ClientMonitor(
     private val hiddenIps = HashSet<String>()
     private val hiddenMacs = HashSet<String>()
 
+    /** 最近一次网络状态原始输出与读取时间：dumpsys 开销大，按 [STATE_CACHE_MS] 复用。 */
+    private var stateCache: NetworkState? = null
+    private var stateCacheAt = 0L
+
     @Synchronized
     fun sample(hotspot: HotspotInfo, firewall: FirewallGate?): MonitorSnapshot {
         val now = System.currentTimeMillis()
@@ -270,6 +274,8 @@ class ClientMonitor(
         entries.clear()
         hiddenIps.clear()
         hiddenMacs.clear()
+        stateCache = null
+        stateCacheAt = 0L
     }
 
     /** 返回「显示名称 to 设备型号」：显示名称优先昵称，型号单独带回供界面并列展示。 */
@@ -297,16 +303,23 @@ class ClientMonitor(
     }
 
     private fun readNetworkState(): NetworkState {
+        val now = System.currentTimeMillis()
+        // 多条命令合并成一次 su，但 dumpsys tethering 本身很重：4 秒内直接复用上次结果，
+        // 设备出现最多晚 4 秒，量化的流量与速率仍按每轮计数刷新。
+        stateCache?.let { if (now - stateCacheAt < STATE_CACHE_MS) return it }
         // shell 未就绪（未授权 / Shizuku 未连接）时直接跳过，避免每次采样都等一个 8 秒超时
         if (!Shell.isReady()) return NetworkState("", "", "", "")
         val raw = Shell.run(buildStateCommand(), 8000).stdout
         if (raw.isBlank()) return NetworkState("", "", "", "")
-        return NetworkState(
+        val state = NetworkState(
             neigh = raw.substringBefore(MARK_ARP),
             arp = section(raw, MARK_ARP, MARK_TETHER),
             tether = section(raw, MARK_TETHER, MARK_LEASE),
             leases = raw.substringAfter(MARK_LEASE, "")
         )
+        stateCache = state
+        stateCacheAt = now
+        return state
     }
 
     private fun buildStateCommand(): String {
@@ -367,6 +380,7 @@ class ClientMonitor(
         private const val OFFLINE_TTL_MS = 15 * 60 * 1000L
         private const val STALE_FOREIGN_MS = 60 * 1000L
         private const val HTTP_ONLINE_MS = 45 * 1000L
+        private const val STATE_CACHE_MS = 4_000L
 
         private const val MARK_ARP = "##YQ_ARP##"
         private const val MARK_TETHER = "##YQ_TETHER##"

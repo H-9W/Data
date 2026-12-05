@@ -72,17 +72,23 @@ internal class ShellSession(private val process: Process, private val tag: Strin
         val result = StringBuilder()
         var exitCode: Int? = null
         var timedOut = false
+        val needle = "$marker:"
+        // 直接在缓冲区上按字符扫描结束标记：每次等待醒来都复制整段输出会让
+        // dumpsys 这类大输出产生 O(n²) 的字符串拷贝，这里改成增量查找。
+        var searchFrom = 0
         synchronized(bufferLock) {
             while (true) {
-                val text = output.toString()
-                val at = text.indexOf("$marker:")
+                val at = indexOfBuffer(output, needle, searchFrom)
                 if (at >= 0) {
-                    val eol = text.indexOf('\n', at)
+                    val eol = indexOfCharBuffer(output, '\n', at)
                     if (eol >= 0) {
-                        exitCode = text.substring(at + marker.length + 1, eol).trim().toIntOrNull() ?: 0
-                        result.append(text, 0, at)
+                        exitCode = output.substring(at + needle.length, eol).trim().toIntOrNull() ?: 0
+                        result.append(output, 0, at)
                         break
                     }
+                    searchFrom = at
+                } else {
+                    searchFrom = maxOf(searchFrom, output.length - needle.length + 1)
                 }
                 val remain = deadline - System.currentTimeMillis()
                 if (remain <= 0) {
@@ -114,6 +120,35 @@ internal class ShellSession(private val process: Process, private val tag: Strin
     }
 
     companion object {
+        /** 在 StringBuilder 上直接查找子串，不产生临时 String。 */
+        internal fun indexOfBuffer(buffer: StringBuilder, needle: String, from: Int): Int {
+            val last = buffer.length - needle.length
+            var i = maxOf(0, from)
+            while (i <= last) {
+                var matched = true
+                var k = 0
+                while (k < needle.length) {
+                    if (buffer[i + k] != needle[k]) {
+                        matched = false
+                        break
+                    }
+                    k++
+                }
+                if (matched) return i
+                i++
+            }
+            return -1
+        }
+
+        internal fun indexOfCharBuffer(buffer: StringBuilder, target: Char, from: Int): Int {
+            var i = maxOf(0, from)
+            while (i < buffer.length) {
+                if (buffer[i] == target) return i
+                i++
+            }
+            return -1
+        }
+
         /** 一次性执行（没有常驻会话时使用）。 */
         fun runOnce(command: String, timeoutMs: Long, prefix: Array<String>): ShellResult {
             var process: Process? = null
