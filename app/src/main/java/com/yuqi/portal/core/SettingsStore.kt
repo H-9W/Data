@@ -49,6 +49,13 @@ class SettingsStore(context: Context) : SessionSettings {
             prefs.edit { putBoolean(KEY_DNS_HIJACK, value) }
         }
 
+    /** 是否记录访客访问过的域名（1.3）。关闭后只统计流量，不落访问记录。 */
+    var activityLog: Boolean
+        get() = prefs.getBoolean(KEY_ACTIVITY, true)
+        set(value) {
+            prefs.edit { putBoolean(KEY_ACTIVITY, value) }
+        }
+
     /** 激活方式：root 或 Shizuku。 */
     var activationMode: ActivationMode
         get() = ActivationMode.parse(prefs.getString(KEY_ACTIVATION, null))
@@ -142,6 +149,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_DNS_HIJACK = "dns_hijack"
         private const val KEY_ACTIVATION = "activation_mode"
         private const val KEY_WORKERS = "worker_count"
+        private const val KEY_ACTIVITY = "activity_log"
                 private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_PASSWORD = "12345678"

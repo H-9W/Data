@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.yuqi.portal.MainActivity
 import com.yuqi.portal.core.PortalController
+import com.yuqi.portal.widget.PortalWidget
 import com.yuqi.portal.core.UiState
 import com.yuqi.portal.util.Formatters
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,7 @@ class PortalService : Service() {
     private var stopRequested = false
     private var lastSignature: String = ""
     private var lastNotifyAt: Long = 0L
+    private var lastRunning: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -85,15 +87,20 @@ class PortalService : Service() {
         }
         lastSignature = notificationSignature(controller.uiState.value)
         lastNotifyAt = System.currentTimeMillis()
+        lastRunning = controller.uiState.value.running
         collectJob = scope.launch {
             controller.uiState.collect { state ->
-                // 文字没变化就不重绘通知；有变化也最多 4 秒刷新一次
+                // 桌面小组件跟着服务状态走，内部带节流
+                PortalWidget.publish(this@PortalService, state)
+                // 文字没变化就不重绘通知；运行/停止这种关键切换立即刷新，其余最多 4 秒一次
                 val signature = notificationSignature(state)
                 if (signature == lastSignature) return@collect
                 val now = System.currentTimeMillis()
-                if (now - lastNotifyAt < NOTIFY_MIN_INTERVAL_MS) return@collect
+                val stateChanged = state.running != lastRunning
+                if (!stateChanged && now - lastNotifyAt < NOTIFY_MIN_INTERVAL_MS) return@collect
                 lastSignature = signature
                 lastNotifyAt = now
+                lastRunning = state.running
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                     ContextCompat.checkSelfPermission(
                         this@PortalService,
@@ -112,7 +119,8 @@ class PortalService : Service() {
     }
 
     private fun notificationSignature(state: UiState): String =
-        "${state.running}|${state.onlineCount}|${state.totalDownBps}|${state.totalUpBps}"
+        // 速率按 KB 取整：几 B/s 的抖动不再触发通知重绘，只有明显变化才刷新
+        "${state.running}|${state.onlineCount}|${state.totalDownBps / 1024}|${state.totalUpBps / 1024}"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         runCatching {

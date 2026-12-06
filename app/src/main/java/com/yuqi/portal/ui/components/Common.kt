@@ -408,6 +408,8 @@ fun SegmentedPill(
             targetValue = selectedIndex.coerceIn(0, maxIndex).toFloat(),
             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
         )
+        // 选项变少时把残留的拖动位置一并清掉，滑块不会被夹在已经消失的格子上
+        if (dragPosition > maxIndex) dragPosition = -1f
     }
 
     val glassShape = RoundedCornerShape(999.dp)

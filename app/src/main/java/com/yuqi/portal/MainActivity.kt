@@ -95,7 +95,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import com.yuqi.portal.core.PortalController
 import com.yuqi.portal.service.PortalService
 import com.yuqi.portal.ui.components.PrimaryAction
@@ -152,6 +155,9 @@ private fun PortalApp(controller: PortalController) {
     val scope = rememberCoroutineScope()
     // 连续点导航时只认最后一次：先把上一段翻页动画取消，避免多次点击排成一队互相拉扯
     var navJob by remember { mutableStateOf<Job?>(null) }
+    // 应用退到后台时同样挂起图表动画，不在看不见的地方继续吃帧
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val animationsAllowed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
 
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -220,8 +226,8 @@ private fun PortalApp(controller: PortalController) {
                             controller = controller,
                             onStart = { PortalService.start(context) },
                             onStop = { PortalService.stop(context) },
-                            // 只有实时页在前台时才跑图表动画
-                            active = pagerState.currentPage == index
+                            // 只有实时页在前台、且应用在前台时才跑图表动画
+                            active = animationsAllowed && pagerState.currentPage == index
                         )
 
                         PortalTab.Access -> DevicesScreen(
@@ -377,7 +383,7 @@ private fun PortalDock(
                                 var dragging = false
                                 // 跨过一格就给一次轻微触感，横滑时手上有“咔哒”的段落感
                                 var lastBucket = positionOf(startX).roundToInt()
-                                dockDrag = positionOf(startX)
+                                // 轻点不挪高亮：只有真正拖动时才让选中块跟手，点按保持原位再动画落位
                                 tracker.addPosition(down.uptimeMillis, down.position)
                                 while (true) {
                                     val event = awaitPointerEvent()

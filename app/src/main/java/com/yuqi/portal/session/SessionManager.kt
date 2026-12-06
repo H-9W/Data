@@ -48,6 +48,13 @@ class SessionManager(
     fun requestAccess(ip: String, mac: String, name: String): AuthOutcome {
         val session = ensureSessionLocked(mac, ip, name)
         val now = System.currentTimeMillis()
+        // 免认证模式：门户只用来展示信息，访客不需要密码/审批，直接标记放行
+        if (settings.authMode == AuthMode.OPEN) {
+            session.status = SessionStatus.APPROVED
+            session.rejectedAt = 0L
+            session.lastSeen = now
+            return AuthOutcome.Ok(SessionStatus.APPROVED, "免认证模式，可以直接上网")
+        }
         if (session.status == SessionStatus.APPROVED) {
             session.lastSeen = now
             return AuthOutcome.Ok(SessionStatus.APPROVED, "已通过验证，可以上网了")
@@ -62,6 +69,14 @@ class SessionManager(
         return AuthOutcome.Ok(SessionStatus.PENDING, "等待管理员审批…")
     }
 
+    /** 当前已放行的 IP 集合：DNS 转发判定用（放行设备要真实解析，只记录域名）。 */
+    @Synchronized
+    fun approvedIps(): Set<String> = sessions.values
+        .asSequence()
+        .filter { it.status == SessionStatus.APPROVED && it.ip.isNotBlank() }
+        .map { it.ip }
+        .toSet()
+
     @Synchronized
     fun approve(mac: String): Boolean {
         val session = sessions[key(mac)] ?: return false
@@ -70,6 +85,18 @@ class SessionManager(
         settings.setApproved(session.mac, session.name.ifBlank { "访客" })
         onApproved(session.mac, session.ip, session.name)
         return true
+    }
+
+    /**
+     * 免认证模式：每轮采样把在线设备标成已放行，只更新状态与在线时间，
+     * 不写授权名单、也不触发防火墙放行（该模式根本不安装拦截规则）。
+     */
+    @Synchronized
+    fun markOpen(mac: String, ip: String, name: String) {
+        val session = ensureSessionLocked(mac, ip, name)
+        if (session.status != SessionStatus.APPROVED) session.status = SessionStatus.APPROVED
+        if (ip.isNotBlank()) session.ip = ip
+        session.lastSeen = System.currentTimeMillis()
     }
 
     @Synchronized

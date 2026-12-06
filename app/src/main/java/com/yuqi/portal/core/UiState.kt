@@ -1,6 +1,7 @@
 package com.yuqi.portal.core
 
 import androidx.compose.runtime.Immutable
+import com.yuqi.portal.monitor.RecentVisit
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.SessionStatus
 
@@ -50,6 +51,21 @@ data class UiState(
     val redirectMode: String = "none",
     val dnsReady: Boolean = false,
     val dnsQueries: Long = 0L,
+    /** 被查询过的不同域名数量（访问记录来源）。 */
+    val dnsHosts: Int = 0,
+    /** 是否记录访客访问过的域名。 */
+    val activityLog: Boolean = true,
+    /** 已记录的访问条数（累加次数）。 */
+    val activityTotal: Int = 0,
+    /** 最近访问流（最多 8 条），实时页使用。 */
+    val recentVisits: List<RecentVisit> = emptyList(),
+    /** 访问记录版本号：详情页据此重组，不必把全量记录塞进状态。 */
+    val activityVersion: Long = 0L,
+    /** 自检探测结果：门户本机 HTTP 与内置 DNS 的真实往返。 */
+    val portalProbeOk: Boolean = false,
+    val portalProbeMs: Int = 0,
+    val dnsProbeOk: Boolean = false,
+    val dnsProbeMs: Int = 0,
     val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
@@ -123,6 +139,9 @@ data class SettingsView(
     val dnsHijack: Boolean = true,
     val dnsReady: Boolean = false,
     val dnsQueries: Long = 0L,
+    val dnsHosts: Int = 0,
+    val activityLog: Boolean = true,
+    val activityTotal: Int = 0,
     val overrideIface: String = "",
     val overrideGateway: String = "",
     val hotspot: HotspotInfo? = null,
@@ -148,6 +167,9 @@ fun UiState.toSettingsView(): SettingsView = SettingsView(
     dnsHijack = dnsHijack,
     dnsReady = dnsReady,
     dnsQueries = dnsQueries,
+    dnsHosts = dnsHosts,
+    activityLog = activityLog,
+    activityTotal = activityTotal,
     overrideIface = overrideIface,
     overrideGateway = overrideGateway,
     hotspot = hotspot,

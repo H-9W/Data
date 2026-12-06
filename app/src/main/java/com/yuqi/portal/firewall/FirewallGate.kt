@@ -169,15 +169,27 @@ class FirewallGate(private val binary: String = "iptables") {
     @Synchronized
     fun allow(ip: String): Boolean {
         if (!isValidIp(ip)) return false
+        // DNS 引导开启时，放行设备只跳过 80 端口劫持，53 端口继续走内置 DNS：
+        // 应答器会把已放行设备的查询转发到上游（真实解析）并顺手记录域名，
+        // 这样「放行之后访问了什么」也看得见，同时不影响上网。
+        val keepDns = dnsPort > 0
         // 直接放行（首选）：插在 PREROUTING 与 FORWARD 第一位，
         // 即使自定义链被 ROM 的其他规则打乱也能保证已认证设备正常上网。
-        val directNat = ensureRule("-t", "nat", "PREROUTING", "-s", ip, "-j", "ACCEPT")
+        val directNat = if (keepDns) {
+            ensureRule("-t", "nat", "PREROUTING", "-s", ip, "-p", "tcp", "--dport", "80", "-j", "ACCEPT")
+        } else {
+            ensureRule("-t", "nat", "PREROUTING", "-s", ip, "-j", "ACCEPT")
+        }
         // 放在计数链之后（第 3 位），避免绕过 YQ_UP / YQ_DOWN 导致流量统计归零
         val directForward = ensureRule("FORWARD", "-s", ip, "-j", "ACCEPT", position = 3)
         synchronized(directIps) { directIps.add(ip) }
 
-        // 兜底：自定义 NAT 链提前 RETURN，跳过 80 劫持与 DNS 重定向
-        val natReturn = ensureRule("-t", "nat", CHAIN_NAT, "-s", ip, "-j", "RETURN")
+        // 兜底：自定义 NAT 链提前 RETURN，跳过 80 劫持（DNS 是否跳过取决于上面的 keepDns）
+        val natReturn = if (keepDns) {
+            ensureRule("-t", "nat", CHAIN_NAT, "-s", ip, "-p", "tcp", "--dport", "80", "-j", "RETURN")
+        } else {
+            ensureRule("-t", "nat", CHAIN_NAT, "-s", ip, "-j", "RETURN")
+        }
         val gateAccept = ensureRule(CHAIN_GATE, "-s", ip, "-j", "ACCEPT")
         val ok = (directNat || natReturn) && (directForward || gateAccept)
 
@@ -191,11 +203,14 @@ class FirewallGate(private val binary: String = "iptables") {
         removeDirectRules(ip)
         synchronized(directIps) { directIps.remove(ip) }
         while (run("-t", "nat", "-D", CHAIN_NAT, "-s", ip, "-j", "RETURN").ok) Unit
+        while (run("-t", "nat", "-D", CHAIN_NAT, "-s", ip, "-p", "tcp", "--dport", "80", "-j", "RETURN").ok) Unit
         while (run("-D", CHAIN_GATE, "-s", ip, "-j", "ACCEPT").ok) Unit
     }
 
     private fun removeDirectRules(ip: String) {
+        // 两种形态都要清：DNS 记录开启时是「只放行 80」，关闭时是整段 ACCEPT
         while (run("-t", "nat", "-D", "PREROUTING", "-s", ip, "-j", "ACCEPT").ok) Unit
+        while (run("-t", "nat", "-D", "PREROUTING", "-s", ip, "-p", "tcp", "--dport", "80", "-j", "ACCEPT").ok) Unit
         while (run("-D", "FORWARD", "-s", ip, "-j", "ACCEPT").ok) Unit
     }
 

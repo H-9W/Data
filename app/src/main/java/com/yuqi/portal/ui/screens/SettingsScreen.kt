@@ -182,6 +182,8 @@ fun SettingsScreen(controller: PortalController) {
                         onAuthMode = controller::setAuthMode,
                         onSetPassword = controller::setPassword,
                         onDnsHijack = controller::setDnsHijack,
+                        onActivityLog = controller::setActivityLog,
+                        onClearActivity = controller::clearActivity,
                         onBack = { go(SettingsRoute.HOME) }
                     )
 
@@ -199,6 +201,7 @@ fun SettingsScreen(controller: PortalController) {
                         view = view,
                         onRebuildRules = controller::rebuildFirewall,
                         onResetTraffic = controller::resetTrafficStats,
+                        onClearActivity = controller::clearActivity,
                         onClearApprovals = controller::clearApprovals,
                         onStopPortal = controller::stopPortal,
                         onBack = { go(SettingsRoute.HOME) }
@@ -513,6 +516,8 @@ private fun AuthPage(
     onAuthMode: (AuthMode) -> Unit,
     onSetPassword: (String) -> Boolean,
     onDnsHijack: (Boolean) -> Unit,
+    onActivityLog: (Boolean) -> Unit,
+    onClearActivity: () -> Unit,
     onBack: () -> Unit
 ) {
     val colors = statusColors()
@@ -524,16 +529,31 @@ private fun AuthPage(
                 SectionTitle(title = "认证模式", subtitle = "切换后立即生效，已放行设备不受影响")
                 Spacer(modifier = Modifier.height(12.dp))
                 SegmentedPill(
-                    options = listOf("共享密码", "管理员审批"),
-                    selectedIndex = if (view.authMode == AuthMode.PASSWORD) 0 else 1,
-                    onSelect = { onAuthMode(if (it == 0) AuthMode.PASSWORD else AuthMode.APPROVAL) }
+                    options = listOf("共享密码", "管理员审批", "免认证"),
+                    selectedIndex = when (view.authMode) {
+                        AuthMode.PASSWORD -> 0
+                        AuthMode.APPROVAL -> 1
+                        AuthMode.OPEN -> 2
+                    },
+                    onSelect = {
+                        onAuthMode(
+                            when (it) {
+                                0 -> AuthMode.PASSWORD
+                                1 -> AuthMode.APPROVAL
+                                else -> AuthMode.OPEN
+                            }
+                        )
+                    }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Caption(
-                    if (view.authMode == AuthMode.PASSWORD) {
-                        "访客输入统一密码即可上网，昵称可自行填写，设备页显示「昵称 · 机型」。"
-                    } else {
-                        "访客提交昵称后进入待审批，管理员在权限页放行后才可上网。"
+                    when (view.authMode) {
+                        AuthMode.PASSWORD ->
+                            "访客输入统一密码即可上网，昵称可自行填写，设备页显示「昵称 · 机型」。"
+                        AuthMode.APPROVAL ->
+                            "访客提交昵称后进入待审批，管理员在权限页放行后才可上网。"
+                        AuthMode.OPEN ->
+                            "免认证：不安装准入规则、不改写 DNS，连上热点直接上网；只统计流量与设备，不记录访问域名。"
                     }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -567,11 +587,44 @@ private fun AuthPage(
                         !view.dnsHijack ->
                             "已关闭：弱网环境下访客可能收不到「登录网络」提示，需要手动打开门户地址。"
                         view.dnsReady ->
-                            "运行中：已应答 ${view.dnsQueries} 次查询；AAAA / HTTPS 返回空应答强制走 IPv4。"
+                            "运行中：已应答 ${view.dnsQueries} 次、涉及 ${view.dnsHosts} 个域名；AAAA / HTTPS 返回空应答强制走 IPv4。"
                         else ->
                             "门户启动后自动生效；显示未运行时请检查端口 15353 是否被占用。"
                     }
                 )
+            }
+        }
+
+        item(key = "activity") {
+            SectionCard {
+                SectionTitle(title = "访客访问记录", subtitle = "记录未认证设备解析过的域名，只存在内存，重启即清空")
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    iconTint = if (view.activityLog) colors.ok else colors.neutral,
+                    title = "记录访问域名",
+                    subtitle = if (view.activityTotal > 0) {
+                        "已记录 ${view.activityTotal} 次访问，共 ${view.dnsHosts} 个域名"
+                    } else {
+                        "开启后可在设备详情里看到该设备访问过什么"
+                    },
+                    trailing = {
+                        Switch(checked = view.activityLog, onCheckedChange = onActivityLog)
+                    }
+                )
+                if (view.activityTotal > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    HairlineDivider()
+                    SettingRow(
+                        icon = Icons.Filled.Delete,
+                        iconTint = colors.warn,
+                        title = "清空访问记录",
+                        subtitle = "只清空域名记录，不影响流量统计与授权",
+                        onClick = onClearActivity
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Caption("访问记录来自内置 DNS 的解析请求：只能看到「解析了哪些域名」，看不到具体网页内容与 HTTPS 路径。")
             }
         }
     }
@@ -699,6 +752,7 @@ private fun MaintenancePage(
     view: SettingsView,
     onRebuildRules: () -> Unit,
     onResetTraffic: () -> Unit,
+    onClearActivity: () -> Unit,
     onClearApprovals: () -> Unit,
     onStopPortal: () -> Unit,
     onBack: () -> Unit
@@ -725,6 +779,15 @@ private fun MaintenancePage(
                     subtitle = "清空设备缓存与速率曲线，保留授权记录",
                     value = "重置",
                     onClick = { confirm = ConfirmKind.RESET }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                SettingRow(
+                    icon = Icons.Filled.Person,
+                    iconTint = colors.neutral,
+                    title = "清空访问记录",
+                    subtitle = "只删除域名记录，授权与流量统计不受影响",
+                    value = "${view.activityTotal} 个",
+                    onClick = { confirm = ConfirmKind.ACTIVITY }
                 )
                 HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
                 SettingRow(
@@ -769,6 +832,7 @@ private fun MaintenancePage(
                 TextButton(onClick = {
                     when (kind) {
                         ConfirmKind.RESET -> onResetTraffic()
+                        ConfirmKind.ACTIVITY -> onClearActivity()
                         ConfirmKind.CLEAR -> onClearApprovals()
                         ConfirmKind.STOP -> onStopPortal()
                     }
@@ -787,7 +851,8 @@ private fun MaintenancePage(
 private enum class ConfirmKind(val title: String, val message: String, val confirm: String) {
     CLEAR("清空所有授权？", "将断开所有已放行设备并删除授权记录，访客需要重新认证。", "清空"),
     RESET("重置流量统计？", "将清空设备缓存、速率曲线与累计流量，已放行的设备不会断开。", "重置"),
-    STOP("停止门户并恢复网络？", "将关闭 HTTP 门户并卸载 iptables 规则，访客将无法访问门户。", "停止")
+    STOP("停止门户并恢复网络？", "将关闭 HTTP 门户并卸载 iptables 规则，访客将无法访问门户。", "停止"),
+    ACTIVITY("清空访问记录？", "只删除域名访问记录，已放行设备与流量统计都不受影响。", "清空")
 }
 
 // ---------------- 日志 ----------------
@@ -807,6 +872,7 @@ private fun LogsPage(controller: PortalController, onBack: () -> Unit) {
             LogFilter.NORMAL -> state.logs.filter { !isWarnLine(it) }
         }
     }
+    val warnCount = remember(state.logs) { state.logs.count { isWarnLine(it) } }
     val listState = rememberLazyListState()
     val visible = remember(filtered) { filtered.takeLast(120) }
     // 打开时直接跳到最新一条，不做滚动动画（动画期间会连续触发布局）
@@ -841,7 +907,7 @@ private fun LogsPage(controller: PortalController, onBack: () -> Unit) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "运行日志", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            text = "${state.logs.size} 条 · 最新的在最下方",
+                            text = "${state.logs.size} 条 · 异常 $warnCount 条 · 最新的在最下方",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -857,16 +923,18 @@ private fun LogsPage(controller: PortalController, onBack: () -> Unit) {
                     selectedIndex = filterIndex,
                     onSelect = { filterIndex = it }
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Caption("当前筛选  条 · 异常  条 · 正常  条")
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SoftButton(
                         text = "复制",
                         onClick = {
-                            if (state.logs.isEmpty()) return@SoftButton
-                            clipboard.setText(AnnotatedString(state.logs.joinToString("\n")))
-                            Toast.makeText(context, "日志已复制", Toast.LENGTH_SHORT).show()
+                            if (filtered.isEmpty()) return@SoftButton
+                            clipboard.setText(AnnotatedString(filtered.joinToString("\n")))
+                            Toast.makeText(context, "已复制 ${filtered.size} 条日志", Toast.LENGTH_SHORT).show()
                         },
-                        enabled = state.logs.isNotEmpty()
+                        enabled = filtered.isNotEmpty()
                     )
                     SoftButton(
                         text = "清空",
@@ -879,7 +947,15 @@ private fun LogsPage(controller: PortalController, onBack: () -> Unit) {
 
         if (filtered.isEmpty()) {
             item(key = "empty") {
-                SectionCard { Caption("暂无日志") }
+                SectionCard {
+                    Caption(
+                        when (filter) {
+                            LogFilter.ALL -> "暂无日志，启动门户后这里会出现每一步操作记录"
+                            LogFilter.WARN -> "当前没有异常日志，DNS、防火墙与门户都正常"
+                            LogFilter.NORMAL -> "当前没有正常流程日志"
+                        }
+                    )
+                }
             }
         }
 
@@ -942,15 +1018,18 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.2.2 在 1.2.1 基础上继续更新")
+                SectionTitle(title = "本次更新", subtitle = "v1.3 在 1.2.3 基础上做大版本升级")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("在 1.2.1 基础上继续更新：这一版不加新功能，只做优化、修复与稳定性打磨")
-                UpdateLine("动画按页挂起：切到权限/设置页后，流量图的呼吸光点与末点弹入立即停止，不在后台逐帧重绘，省电也更稳")
-                UpdateLine("图表高度恒定：门户停止后曲线区不再从 168dp 缩成 104dp，卡片不会突然跳一下再弹回来")
-                UpdateLine("连点防抖：底部导航与设置入口连续点击只走最后一段动画，上一段先取消，页面不再来回拉扯")
-                UpdateLine("修复：选项数量变化（并行会话 4 段 ↔ 2 段）时滑块目标夹在合法范围内，不再滑出轨道或回弹错位")
-                UpdateLine("修复：导航横滑的落位判断改用最新页码，快速拖动后的触感与最终落页不会滞后一格")
-                UpdateLine("设备列表加入进出场动画：设备上下线时卡片淡入淡出、顺次挪位，不会突然闪一下")
+                UpdateLine("设备详情：在设备页点某一台设备进入二级页，看它总共用了多少流量、上传多少、下载多少，以及连上热点后访问过哪些域名")
+                UpdateLine("访问记录：已放行设备的 DNS 查询会转发到上游真实解析并记录域名，只记域名与次数，看不到网页内容和 HTTPS 路径")
+                UpdateLine("认证模式升级：新增「免认证」模式，连接热点即可上网，适合开放场景；原有共享密码与管理员审批保持不变")
+                UpdateLine("DNS 升级：放行设备走真实上游解析，上游全部失败时自动回落到门户应答，避免已放行设备彻底断网")
+                UpdateLine("门户自检升级：不再只看端口占用，真实请求门户页面并发送 DNS 查询，直接给出毫秒耗时与失败原因")
+                UpdateLine("权限、实时、设置页升级：权限页两级滑动（列表 ↔ 详情），实时页新增「最近访问」，设置页可一键开关或清空访问记录")
+                UpdateLine("维护与运行日志升级：维护页可单独清空访问记录，日志页按全部 / 异常 / 正常筛选并显示各档条数")
+                UpdateLine("关于页升级：新增版本历史，旧版本记录不再合并，逐条保留")
+                UpdateLine("桌面小组件：把运行状态、已连设备数与上下行速率放到桌面，点一下直接回到实时页")
+                UpdateLine("兼容 Android 10 到 Android 16，最低仍为 Android 8.0")
             }
         }
 
@@ -1004,6 +1083,21 @@ private fun AboutPage(onBack: () -> Unit) {
             }
         }
 
+        item(key = "history") {
+            SectionCard {
+                SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
+                Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.3", "设备详情与访问记录、免认证模式、DNS 与门户自检升级、桌面小组件")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.3", "动画双层挂起、速率读数淡入上滑、导航轻点不瞬移、通知按 KB 取整")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.2", "动画按页挂起、图表定高与空态网格、连点防抖、分段越界修复")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.1", "dock 惯性、分段弹性落位、图表三层动画")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2", "重做三页与访客门户、自绘流量图、青碧色系主题")
+            }
+        }
         item(key = "usage") {
             SectionCard {
                 SectionTitle(title = "使用指引")
@@ -1013,6 +1107,7 @@ private fun AboutPage(onBack: () -> Unit) {
                 UsageStep("2", "打开系统「个人热点」，等待实时页显示接口与网关。")
                 UsageStep("3", "点击「启动门户」，看到「门户运行中」即表示就绪。")
                 UsageStep("4", "把门户地址或热点名告诉访客，对方连接后自动弹出认证页。")
+                UsageStep("5", "长按桌面空白处 → 添加小组件 →「域启热点门户」，运行状态与速率会常驻桌面。")
                 Spacer(modifier = Modifier.height(12.dp))
                 UsageHeading("访客连不上或不弹认证页")
                 UsageBullet("确认实时页「门户自检」全部为绿。")
@@ -1040,6 +1135,22 @@ private fun AboutPage(onBack: () -> Unit) {
     }
 }
 
+@Composable
+private fun VersionHistoryRow(version: String, note: String) {
+    Row(modifier = Modifier.padding(vertical = 5.dp)) {
+        Text(
+            text = version,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(64.dp)
+        )
+        Text(
+            text = note,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
 @Composable
 private fun UpdateLine(text: String) {
     Row(modifier = Modifier.padding(vertical = 3.dp)) {

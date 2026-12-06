@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">域启热点门户</string>
+    <string name="widget_description">显示门户运行状态、已连设备数与实时上下行速率</string>
 </resources>

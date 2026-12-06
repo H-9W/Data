@@ -31,6 +31,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +114,8 @@ fun DashboardScreen(
         item(key = "hero") { HeroCard(state = state) }
 
         item(key = "chart") { TrafficCard(state = state, active = active) }
+
+        item(key = "visits") { RecentVisitsCard(state = state) }
 
         item(key = "check") {
             SelfCheckCard(
@@ -247,14 +256,25 @@ private fun RateText(label: String, value: String, onHero: Color, soft: Color) {
     Column {
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = soft)
         Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = tabNum),
-            fontWeight = FontWeight.SemiBold,
-            color = onHero,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // 数值每 2 秒换一次：淡入 + 轻微上滑，读数不再是硬跳
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (fadeIn(tween(180)) + slideInVertically { it / 5 }) togetherWith
+                    (fadeOut(tween(120)) + slideOutVertically { -it / 5 })
+            },
+            contentAlignment = Alignment.BottomStart,
+            label = "rateValue"
+        ) { text ->
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = tabNum),
+                fontWeight = FontWeight.SemiBold,
+                color = onHero,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -284,7 +304,71 @@ private fun HeroBanner(text: String, color: Color) {
     }
 }
 
-/** 流量趋势卡：图例用色点 + 当前值，不再堆一排说明文字。 */
+/** 最近访问卡（1.3 新增）：谁在什么时候解析了哪个域名，点开设备详情可看全量。 */
+@Composable
+private fun RecentVisitsCard(state: UiState) {
+    val names = remember(state.devices) {
+        buildMap {
+            for (device in state.devices) {
+                if (device.mac.isNotBlank()) put(device.mac, device.name)
+                if (device.ip.isNotBlank()) put("ip:${device.ip}", device.name)
+            }
+        }
+    }
+    SectionCard(padding = 16.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                SectionTitle(title = "最近访问", subtitle = "访客解析过的域名 · 仅域名，不含网页内容")
+            }
+            StatusPill(
+                label = if (state.activityLog) "记录中" else "已关闭",
+                color = if (state.activityLog) statusColors().ok else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        if (state.recentVisits.isEmpty()) {
+            Text(
+                text = if (state.activityLog) {
+                    "还没有记录：访客打开网页或应用时，域名解析会出现在这里"
+                } else {
+                    "访问记录已关闭，可在「设置 · 认证与上网密码」里打开"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            state.recentVisits.forEachIndexed { index, visit ->
+                if (index > 0) HairlineDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = visit.host,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = tabNum),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = names[visit.key]?.ifBlank { "访客" } ?: "访客",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = Formatters.time(visit.at),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TrafficCard(state: UiState, active: Boolean) {
     val (downColor, upColor) = chartColors()
@@ -365,13 +449,14 @@ private fun SelfCheckCard(state: UiState, onDiagnose: () -> Unit, onRefresh: () 
     val colors = statusColors()
     val allOk = state.hotspot != null && state.firewallCapable && state.portalListening &&
         state.redirectMode != "none" && state.firewallInstalled &&
-        (!state.dnsHijack || state.dnsReady)
+        (!state.dnsHijack || state.dnsReady) && state.portalProbeOk
     val hint = when {
         state.hotspot == null -> "未检测到热点：请先在系统设置中开启个人热点"
         state.activationMode == ActivationMode.SHIZUKU ->
             "Shizuku 用 shell 身份读取设备，不需要 root；iptables 写入需要 root，因此不拦截未认证设备"
         !state.firewallCapable -> "未授权 root：自动弹窗与拦截不可用，访客可手动访问门户地址"
         !state.portalListening -> "门户服务未运行：请点击下方按钮重新启动门户"
+        state.portalListening && !state.portalProbeOk -> "门户端口在监听但本机请求无响应：可能被系统限制或端口被别的进程占住"
         state.redirectMode == "none" -> "80 端口劫持未生效：请检查 root 与 iptables nat 支持"
         state.dnsHijack && !state.dnsReady -> "DNS 引导未启用：上游无网络时可能不弹认证页"
         else -> "自检通过；若访客仍不弹窗，让其手动打开门户地址，或关闭「私有 DNS」后重试"
@@ -395,6 +480,15 @@ private fun SelfCheckCard(state: UiState, onDiagnose: () -> Unit, onRefresh: () 
         CheckRow("热点", state.hotspot?.let { "${it.interfaceName} · ${it.gatewayIp}" } ?: "未检测到", state.hotspot != null)
         CheckRow("HTTP 门户", if (state.portalListening) "0.0.0.0:${state.port}" else "未运行", state.portalListening)
         CheckRow(
+            "门户响应",
+            when {
+                !state.portalListening -> "未运行"
+                state.portalProbeOk -> "GET /portal 成功 · ${state.portalProbeMs}ms"
+                else -> "探测暂无响应"
+            },
+            state.portalListening && state.portalProbeOk
+        )
+        CheckRow(
             "80 端口劫持",
             when (state.redirectMode) {
                 "REDIRECT" -> "REDIRECT 已生效"
@@ -405,7 +499,15 @@ private fun SelfCheckCard(state: UiState, onDiagnose: () -> Unit, onRefresh: () 
         )
         CheckRow("准入规则", if (state.firewallInstalled) "已安装" else "未安装", state.firewallInstalled)
         if (state.dnsHijack) {
-            CheckRow("DNS 引导", if (state.dnsReady) "已启用" else "未启用", state.dnsReady)
+            CheckRow(
+                "DNS 应答",
+                when {
+                    !state.dnsReady -> "未启用"
+                    state.dnsProbeOk -> "A 查询成功 · ${state.dnsProbeMs}ms"
+                    else -> "探测暂无应答"
+                },
+                state.dnsReady && state.dnsProbeOk
+            )
         }
         CheckRow("检测方式", state.detectionSource.ifBlank { "—" }, true)
 

@@ -23,8 +23,15 @@ import java.util.concurrent.atomic.AtomicLong
 class PortalDnsServer(
     private val gatewayProvider: () -> String,
     private val port: Int = DEFAULT_PORT,
-    /** 收到查询时回调源 IP：让「只发了 DNS 但邻居表读不到」的设备也能出现在设备列表里。 */
-    private val onQuery: ((String) -> Unit)? = null
+    /** 收到查询时回调源 IP 与被查询域名：设备发现与「访问记录」都靠它。 */
+    private val onQuery: ((String, String) -> Unit)? = null,
+    /**
+     * 已放行设备的判定：为 true 时不再返回「域名 → 网关」，而是真的去上游解析，
+     * 这样放行后的设备既能正常上网，也能继续被记录访问了哪些域名。
+     */
+    private val isApproved: ((String) -> Boolean)? = null,
+    /** 上游 DNS 列表（系统当前网络的 DNS + 公共 DNS 兜底）。 */
+    private val upstreams: (() -> List<String>)? = null
 ) {
 
     @Volatile
@@ -35,6 +42,8 @@ class PortalDnsServer(
 
     private val queryCount = AtomicLong(0)
     private val answerCount = AtomicLong(0)
+    /** 被查询过的不同域名数量（1.3）：设置页与自检卡用来判断「访问记录」是否在工作。 */
+    private val hostSet = java.util.Collections.newSetFromMap(java.util.HashMap<String, Boolean>())
 
     @Volatile
     private var lastHost: String = ""
@@ -45,6 +54,7 @@ class PortalDnsServer(
     val isRunning: Boolean get() = running
     val queries: Long get() = queryCount.get()
     val answers: Long get() = answerCount.get()
+    val uniqueHosts: Int get() = synchronized(hostSet) { hostSet.size }
     val lastQueryTime: Long get() = lastQueryAt
 
     fun lastQueryHost(): String = lastHost
@@ -89,18 +99,76 @@ class PortalDnsServer(
             }
             try {
                 val request = packet.data.copyOfRange(0, packet.length)
-                val response = buildResponse(request)
-                if (response != null) {
-                    queryCount.incrementAndGet()
-                    lastQueryAt = System.currentTimeMillis()
-                    udp.send(DatagramPacket(response, response.size, packet.address, packet.port))
-                    answerCount.incrementAndGet()
-                    runCatching { onQuery?.invoke(packet.address?.hostAddress.orEmpty()) }
+                val ip = packet.address?.hostAddress.orEmpty()
+                val host = hostOf(request)
+                queryCount.incrementAndGet()
+                lastQueryAt = System.currentTimeMillis()
+                if (host.isNotBlank()) {
+                    lastHost = host
+                    synchronized(hostSet) { hostSet.add(host) }
                 }
+                // 已放行设备：转发到上游真实解析（同时记录域名）；未放行仍返回门户地址
+                val forwarded = if (host.isNotBlank() && isApproved?.invoke(ip) == true) {
+                    forwardToUpstream(request, packet, udp)
+                } else {
+                    false
+                }
+                if (!forwarded) {
+                    val response = buildResponse(request) ?: continue
+                    udp.send(DatagramPacket(response, response.size, packet.address, packet.port))
+                }
+                answerCount.incrementAndGet()
+                runCatching { onQuery?.invoke(ip, host) }
             } catch (_: Exception) {
                 // 单包异常不影响服务
             }
         }
+    }
+
+    /**
+     * 已放行设备：把原始查询转发给上游 DNS（先系统当前网络的 DNS，再公共 DNS 兜底），
+     * 应答原样送回客户端。全部上游都失败时返回 false，交给门户应答兜底，
+     * 避免设备因为一次上游抖动就彻底解析不到。
+     */
+    private fun forwardToUpstream(
+        request: ByteArray,
+        client: DatagramPacket,
+        udp: DatagramSocket
+    ): Boolean {
+        val servers = upstreams?.invoke().orEmpty().filter { it.isNotBlank() }
+        if (servers.isEmpty()) return false
+        for (server in servers) {
+            val ok = runCatching {
+                java.net.DatagramSocket().use { socket ->
+                    socket.soTimeout = 1100
+                    socket.send(
+                        DatagramPacket(request, request.size, InetSocketAddress(server, 53))
+                    )
+                    val buffer = ByteArray(2048)
+                    val reply = DatagramPacket(buffer, buffer.size)
+                    socket.receive(reply)
+                    if (reply.length <= 0) {
+                        false
+                    } else {
+                        val out = reply.data.copyOfRange(0, reply.length)
+                        udp.send(DatagramPacket(out, out.size, client.address, client.port))
+                        true
+                    }
+                }
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    /** 只取问题段的域名（用于访问记录），不依赖应答构造。 */
+    private fun hostOf(query: ByteArray): String {
+        if (query.size < HEADER_SIZE) return ""
+        if ((readU16(query, 2) and 0x8000) != 0) return ""
+        if (readU16(query, 4) != 1) return ""
+        val end = skipName(query, HEADER_SIZE) ?: return ""
+        if (end > query.size) return ""
+        return readName(query, HEADER_SIZE)
     }
 
     internal fun buildResponse(query: ByteArray): ByteArray? {

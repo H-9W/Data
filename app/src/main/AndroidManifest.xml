@@ -49,6 +49,18 @@
             android:name=".service.ShizukuUserService"
             android:exported="false"
             android:process=":shizuku" />
+
+        <!-- 桌面小组件：显示运行状态、已连设备数与实时速率，点击回到应用 -->
+        <receiver
+            android:name=".widget.PortalWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_portal_info" />
+        </receiver>
     </application>
 
 </manifest>

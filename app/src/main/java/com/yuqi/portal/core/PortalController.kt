@@ -3,8 +3,11 @@ package com.yuqi.portal.core
 import android.content.Context
 import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.firewall.FirewallGate
+import com.yuqi.portal.monitor.ActivityEntry
 import com.yuqi.portal.monitor.ClientMonitor
+import com.yuqi.portal.monitor.DeviceActivityStore
 import com.yuqi.portal.monitor.MonitorSnapshot
+import com.yuqi.portal.monitor.RecentVisit
 import com.yuqi.portal.server.PortalDnsServer
 import com.yuqi.portal.server.PortalHandler
 import com.yuqi.portal.server.PortalServer
@@ -191,6 +194,9 @@ class PortalController private constructor(context: Context) {
     private var portalServer: PortalServer? = null
     private var dnsServer: PortalDnsServer? = null
 
+    /** 访客访问记录（1.3）：按设备聚合域名，设置里可整体关闭。 */
+    private val activity = DeviceActivityStore(enabled = { settings.activityLog })
+
     @Volatile
     private var firewallInstalled = false
 
@@ -358,6 +364,7 @@ class PortalController private constructor(context: Context) {
                 detectEnvironment(forceLog = true)
                 if (running && firewall != null && hotspot != null) reinstallRules()
                 tick()
+                if (running) runSelfProbes()
             }.onFailure {
                 log("重新检测失败：${it.message}")
                 setMessage("重新检测失败：${it.message ?: "未知错误"}")
@@ -397,8 +404,17 @@ class PortalController private constructor(context: Context) {
                 // DNS 引导：未认证设备的 53 端口会被防火墙重定向到内置应答器，
                 // 保证「连上热点但上游没网」时系统仍能完成门户探测。
                 runCatching { dnsServer?.stop() }
-                val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway }, onQuery = { ip -> monitor.noteIp(ip) })
-                val dnsStarted = settings.dnsHijack && dns.start()
+                val dns = PortalDnsServer(
+                    gatewayProvider = { hotspot?.gatewayIp ?: gateway },
+                    onQuery = { ip, host ->
+                        monitor.noteIp(ip)
+                        activity.note(monitor.cachedMac(ip) ?: "ip:$ip", host)
+                    },
+                    isApproved = { ip -> sessionManager.approvedIps().contains(ip) },
+                    upstreams = { upstreamDns() }
+                )
+                // 免认证模式不拦截、不改写 DNS：一旦劫持，访客所有域名都会被指到门户，等于把网络弄坏
+                val dnsStarted = settings.authMode != AuthMode.OPEN && settings.dnsHijack && dns.start()
                 dnsServer = dns
                 if (settings.dnsHijack && !dnsStarted) {
                     log("内置 DNS 启动失败（端口 ${PortalDnsServer.DEFAULT_PORT} 被占用），自动弹窗可能受上游 DNS 影响")
@@ -437,6 +453,9 @@ class PortalController private constructor(context: Context) {
                 val fw = firewall
                 if (detected == null) {
                     setMessage("门户已启动，但未检测到热点，请开启个人热点")
+                } else if (settings.authMode == AuthMode.OPEN) {
+                    log("免认证模式：跳过准入规则安装，访客连上热点即可上网")
+                    setMessage("免认证模式：不做拦截、不改写 DNS～只统计流量与设备")
                 } else if (fw != null && Shell.canFirewall()) {
                     val dnsPort = if (dnsStarted) PortalDnsServer.DEFAULT_PORT else 0
                     val installed = runCatching {
@@ -626,7 +645,15 @@ class PortalController private constructor(context: Context) {
         scope.launch {
             if (enabled) {
                 if (dnsServer?.isRunning != true) {
-                    val dns = PortalDnsServer({ hotspot?.gatewayIp ?: gateway }, onQuery = { ip -> monitor.noteIp(ip) })
+                    val dns = PortalDnsServer(
+                    gatewayProvider = { hotspot?.gatewayIp ?: gateway },
+                    onQuery = { ip, host ->
+                        monitor.noteIp(ip)
+                        activity.note(monitor.cachedMac(ip) ?: "ip:$ip", host)
+                    },
+                    isApproved = { ip -> sessionManager.approvedIps().contains(ip) },
+                    upstreams = { upstreamDns() }
+                )
                     val started = running && dns.start()
                     dnsServer = dns
                     _uiState.update { it.copy(dnsReady = started) }
@@ -808,6 +835,134 @@ class PortalController private constructor(context: Context) {
         runCatching { AlertNotifier.cancel(appContext) }
     }
 
+    /** 设备详情用：该设备访问过的域名（按最近访问排序）。 */
+    fun activityFor(device: DeviceSnapshot): List<ActivityEntry> {
+        if (!settings.activityLog) return emptyList()
+        val keys = buildList {
+            if (device.mac.isNotBlank()) add(device.mac)
+            if (device.ip.isNotBlank()) add("ip:${device.ip}")
+        }
+        return activity.forDevice(keys)
+    }
+
+    fun setActivityLog(enabled: Boolean) {
+        settings.activityLog = enabled
+        _uiState.update { it.copy(activityLog = enabled, activityTotal = activity.totalVisits) }
+        log(if (enabled) "已开启访客访问记录" else "已关闭访客访问记录（停止记录新域名）")
+        if (enabled) runSelfProbes()
+    }
+
+    fun clearActivity() {
+        activity.clear()
+        _uiState.update { it.copy(activityTotal = 0, recentVisits = emptyList(), activityVersion = System.currentTimeMillis()) }
+        log("已清空访客访问记录")
+        setMessage("访问记录已清空")
+    }
+
+    private fun upstreamDns(): List<String> {
+        val out = ArrayList<String>(4)
+        runCatching {
+            val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+            val props = cm?.getLinkProperties(cm.activeNetwork)
+            props?.dnsServers?.forEach { addr ->
+                val host = addr.hostAddress
+                if (!host.isNullOrBlank() && !host.startsWith("fe80")) out += host
+            }
+        }
+        // 系统 DNS 拿不到时用公共 DNS 兜底：仅在转发路径使用，不会改写客户端配置
+        for (server in listOf("223.5.5.5", "119.29.29.29")) {
+            if (server !in out) out += server
+        }
+        return out
+    }
+
+    /**
+     * 真实往返自检（1.3）：不只看「服务对象还在不在」，而是真的发一次 HTTP 和一次 DNS，
+     * 用毫秒数证明门户与内置 DNS 在链路上确实可达。
+     */
+    fun runSelfProbes() {
+        scope.launch {
+            if (!running) {
+                _uiState.update {
+                    it.copy(portalProbeOk = false, portalProbeMs = 0, dnsProbeOk = false, dnsProbeMs = 0)
+                }
+                return@launch
+            }
+            val httpMs = probePortalHttp(settings.portalPort)
+            val dnsMs = probeDnsAnswer()
+            _uiState.update {
+                it.copy(
+                    portalProbeOk = httpMs >= 0,
+                    portalProbeMs = httpMs.coerceAtLeast(0),
+                    dnsProbeOk = dnsMs >= 0,
+                    dnsProbeMs = dnsMs.coerceAtLeast(0)
+                )
+            }
+            log(
+                "自检探测：门户 HTTP ${if (httpMs >= 0) "响应 ${httpMs}ms" else "无响应"}，" +
+                    "内置 DNS ${if (dnsMs >= 0) "应答 ${dnsMs}ms" else "无应答"}"
+            )
+        }
+    }
+
+    private fun probePortalHttp(port: Int): Int = runCatching {
+        val started = System.currentTimeMillis()
+        val conn = (java.net.URL("http://127.0.0.1:$port/portal").openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 1200
+            readTimeout = 1500
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+        }
+        try {
+            val code = conn.responseCode
+            val elapsed = (System.currentTimeMillis() - started).toInt()
+            // 200 / 30x / 401（需要登录）都说明门户本身在正常应答
+            if (code in 200..399 || code == 401) elapsed else -1
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }.getOrDefault(-1)
+
+    private fun probeDnsAnswer(): Int = runCatching {
+        val started = System.currentTimeMillis()
+        val query = buildDnsQuery("probe.yuqi.local")
+        java.net.DatagramSocket().use { socket ->
+            socket.soTimeout = 900
+            socket.send(
+                java.net.DatagramPacket(
+                    query, query.size,
+                    java.net.InetSocketAddress("127.0.0.1", PortalDnsServer.DEFAULT_PORT)
+                )
+            )
+            val buffer = ByteArray(512)
+            val reply = java.net.DatagramPacket(buffer, buffer.size)
+            socket.receive(reply)
+            val answerCount = ((reply.data[6].toInt() and 0xFF) shl 8) or (reply.data[7].toInt() and 0xFF)
+            val rcode = reply.data[3].toInt() and 0x0F
+            if (rcode == 0 && answerCount > 0) (System.currentTimeMillis() - started).toInt() else -1
+        }
+    }.getOrDefault(-1)
+
+    /** 构造一个最小的 A 查询报文（QTYPE=1、QCLASS=1）。 */
+    private fun buildDnsQuery(host: String): ByteArray {
+        val labels = host.split('.').filter { it.isNotBlank() }
+        val nameLen = labels.sumOf { it.length + 1 } + 1
+        val out = ByteArray(12 + nameLen + 4)
+        out[0] = 0x12; out[1] = 0x34
+        out[2] = 0x01 // RD
+        out[4] = 0x00; out[5] = 0x01 // QDCOUNT=1
+        var offset = 12
+        for (label in labels) {
+            out[offset++] = label.length.toByte()
+            label.toByteArray(Charsets.US_ASCII).copyInto(out, offset)
+            offset += label.length
+        }
+        out[offset++] = 0
+        out[offset++] = 0x00; out[offset++] = 0x01 // QTYPE=A
+        out[offset++] = 0x00; out[offset] = 0x01 // QCLASS=IN
+        return out
+    }
+
     /** 一键诊断：把门户、热点、劫持规则与 DNS 的实际状态写进日志。 */    fun diagnose() {
         scope.launch {
             runCatching {
@@ -854,9 +1009,25 @@ class PortalController private constructor(context: Context) {
     }
 
     fun setAuthMode(mode: AuthMode) {
+        if (settings.authMode == mode) return
         settings.authMode = mode
         _uiState.update { it.copy(authMode = mode) }
-        log("认证模式切换为${if (mode == AuthMode.PASSWORD) "密码登录" else "管理员审批"}")
+        log(
+            "认证模式切换为" + when (mode) {
+                AuthMode.PASSWORD -> "共享密码"
+                AuthMode.APPROVAL -> "管理员审批"
+                AuthMode.OPEN -> "免认证（不拦截，仅统计）"
+            }
+        )
+        // 模式决定「装不装拦截规则、要不要改写 DNS」，运行中切换就按新模式重启一次门户
+        if (running) {
+            setMessage("认证模式已切换，正在按新模式重启门户…")
+            stopPortal()
+            scope.launch {
+                delay(600)
+                startPortal()
+            }
+        }
     }
 
     fun setPassword(pwd: String): Boolean {
@@ -1090,6 +1261,12 @@ class PortalController private constructor(context: Context) {
         val onlineIps = snapshot.devices.filter { it.online }.map { it.ip }.toSet()
 
         val devices = LinkedHashMap<String, DeviceSnapshot>()
+        // 免认证模式：不做拦截，但会话状态要标成已放行，界面才不会一直显示「待审批」
+        if (settings.authMode == AuthMode.OPEN) {
+            for (sample in snapshot.devices) {
+                sessionManager.markOpen(sample.mac.ifBlank { "ip:${sample.ip}" }, sample.ip, sample.name)
+            }
+        }
         for (sample in snapshot.devices) {
             val key = sample.mac.ifBlank { "ip:${sample.ip}" }
             // 传空名称：组合显示名不能写回会话，否则会出现「昵称 · 型号 · 型号」
@@ -1163,6 +1340,11 @@ class PortalController private constructor(context: Context) {
                 redirectMode = redirectMode,
                 dnsReady = dnsServer?.isRunning == true,
                 dnsQueries = dnsServer?.queries ?: 0,
+                dnsHosts = dnsServer?.uniqueHosts ?: 0,
+                activityLog = settings.activityLog,
+                activityTotal = activity.totalVisits,
+                recentVisits = activity.recent(8),
+                activityVersion = activity.totalVisits.toLong(),
                 lastSampleAt = now,
                 devices = devices.values.toList(),
                 onlineCount = devices.values.count { device -> device.online },

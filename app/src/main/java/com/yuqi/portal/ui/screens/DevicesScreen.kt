@@ -31,6 +31,25 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.yuqi.portal.ui.components.SectionTitle
+import com.yuqi.portal.ui.components.SettingRow
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,6 +138,11 @@ fun DevicesScreen(
     // 只按「分钟」变化：在线时长本来以分钟展示，这样卡片不会因为每 2 秒重新取时间而全部重组
     val nowMinute = System.currentTimeMillis() / 60_000L
 
+    // 设备详情是二级页：点某台设备滑进去，返回键 / 返回手势退回列表。
+    // 用 AnimatedContent 而不是再套一层 HorizontalPager：主界面本来就是横向分页，
+    // 嵌套分页会跟主页手势抢方向，这里改成整页平移，冲突为零。
+    var selectedMac by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = selectedMac != null) { selectedMac = null }
     renaming?.let { device ->
         RenameDeviceDialog(
             device = device,
@@ -157,7 +181,31 @@ fun DevicesScreen(
         )
     }
 
-    LazyColumn(
+    AnimatedContent(
+        targetState = selectedMac,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(260)) { it } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(260)) { -it / 4 } + fadeOut(tween(180)))
+            } else {
+                (slideInHorizontally(tween(260)) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180)))
+            }
+        },
+        label = "device-detail"
+    ) { mac ->
+        val selected = allDevices.firstOrNull { it.mac == mac }
+        if (mac != null) {
+            DeviceDetailPage(
+                controller = controller,
+                device = selected,
+                nowMinute = nowMinute,
+                onBack = { selectedMac = null }
+            )
+            return@AnimatedContent
+        }
+        LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -211,18 +259,22 @@ fun DevicesScreen(
         items(devices, key = { it.mac }) { device ->
             // 设备上下线时整张卡片淡入淡出、顺次挪位，列表不会“闪一下”
             Box(modifier = Modifier.animateItem()) {
-                DeviceCard(
-                    device = device,
-                    nowMinute = nowMinute,
-                    passwordMode = passwordMode,
-                    onApprove = controller::approve,
-                    onReject = controller::reject,
-                    onDisconnect = controller::disconnect,
-                    onRemove = { removing = device },
-                    onRename = { renaming = device }
-                )
+                // 点卡片进详情：内部按钮（允许/拒绝等）会先吃掉点击，互不影响
+                Column(modifier = Modifier.clickable { selectedMac = device.mac }) {
+                    DeviceCard(
+                        device = device,
+                        nowMinute = nowMinute,
+                        passwordMode = passwordMode,
+                        onApprove = controller::approve,
+                        onReject = controller::reject,
+                        onDisconnect = controller::disconnect,
+                        onRemove = { removing = device },
+                        onRename = { renaming = device }
+                    )
+                }
             }
         }
+    }
     }
 }
 
@@ -571,4 +623,278 @@ private fun RenameDeviceDialog(
             TextButton(onClick = onDismiss) { Text(text = "取消") }
         }
     )
+}
+
+/**
+ * 设备详情（1.3 新增的二级页）。
+ *
+ * 进来先看「用了多少流量」，再看「连上之后解析了哪些域名」，
+ * 底部保留允许 / 拒绝 / 断开 / 重命名 / 移除这些原有操作。
+ */
+@Composable
+private fun DeviceDetailPage(
+    controller: PortalController,
+    device: DeviceSnapshot?,
+    nowMinute: Long,
+    onBack: () -> Unit
+) {
+    val colors = statusColors()
+    if (device == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(text = "设备已离线或已移除", style = MaterialTheme.typography.titleMedium)
+                Spacer(modifier = Modifier.height(10.dp))
+                SoftButton(text = "返回列表", onClick = onBack, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        return
+    }
+
+    val state by controller.uiState.collectAsStateWithLifecycle()
+    val entries = remember(device.mac, device.ip, state.activityVersion, state.activityLog) {
+        controller.activityFor(device)
+    }
+    val (downColor, upColor) = chartColors()
+    val onlineMinutes = if (device.online && device.onlineSince > 0) {
+        ((nowMinute * 60_000L) - device.onlineSince).coerceAtLeast(0L) / 60_000L
+    } else {
+        0L
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "head") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = device.name.ifBlank { device.ip },
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = listOf(device.model, device.ip).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                StatusPill(
+                    label = when {
+                        !device.online -> "离线"
+                        device.status == SessionStatus.APPROVED -> "已放行"
+                        device.status == SessionStatus.REJECTED -> "已拒绝"
+                        else -> "待处理"
+                    },
+                    color = when {
+                        !device.online -> colors.neutral
+                        device.status == SessionStatus.APPROVED -> colors.ok
+                        device.status == SessionStatus.REJECTED -> colors.danger
+                        else -> colors.warn
+                    }
+                )
+            }
+        }
+
+        item(key = "traffic") {
+            SectionCard(padding = 16.dp) {
+                SectionTitle(title = "流量用量", subtitle = "本次会话累计 · 每 2 秒采样")
+                Spacer(modifier = Modifier.height(12.dp))
+                Row {
+                    StatBlock(
+                        label = "下载",
+                        value = Formatters.bytes(device.totalDown),
+                        modifier = Modifier.weight(1f),
+                        valueColor = downColor
+                    )
+                    StatBlock(
+                        label = "上传",
+                        value = Formatters.bytes(device.totalUp),
+                        modifier = Modifier.weight(1f),
+                        valueColor = upColor
+                    )
+                    StatBlock(
+                        label = "合计",
+                        value = Formatters.bytes(device.totalUp + device.totalDown),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                MiniTrafficChart(
+                    down = device.downHistory,
+                    up = device.upHistory,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                HairlineDivider()
+                DetailRow("实时速率", "↓ ${Formatters.rate(device.downBps)} · ↑ ${Formatters.rate(device.upBps)}")
+                DetailRow("在线时长", if (device.online) "${onlineMinutes} 分钟" else "已离线")
+                DetailRow("接入时间", if (device.firstSeen > 0) Formatters.dateTime(device.firstSeen) else "—")
+                DetailRow("最后在线", if (device.lastSeen > 0) Formatters.dateTime(device.lastSeen) else "—")
+                DetailRow("MAC", device.mac)
+            }
+        }
+
+        item(key = "activity") {
+            SectionCard(padding = 16.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        SectionTitle(
+                            title = "访问记录",
+                            subtitle = if (state.activityLog) {
+                                "共 ${entries.size} 个域名 · 来自 DNS 解析"
+                            } else {
+                                "访问记录已在设置里关闭"
+                            }
+                        )
+                    }
+                    StatusPill(
+                        label = if (state.activityLog) "记录中" else "已关闭",
+                        color = if (state.activityLog) colors.ok else colors.neutral
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                if (entries.isEmpty()) {
+                    Text(
+                        text = if (state.activityLog) {
+                            "还没有记录。访客打开网页或应用时，域名解析会出现在这里；" +
+                                "只记录域名，看不到具体页面内容。"
+                        } else {
+                            "去「设置 · 认证与上网密码 · 访客访问记录」打开后即可记录。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    entries.take(40).forEachIndexed { index, entry ->
+                        if (index > 0) HairlineDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.host,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "最近 ${Formatters.time(entry.lastAt)} · 首次 ${Formatters.time(entry.firstAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "${entry.count} 次",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (entries.size > 40) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "只展示最近 40 个域名，共 ${entries.size} 个",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "actions") {
+            SectionCard {
+                if (device.status != SessionStatus.APPROVED) {
+                    SettingRow(
+                        icon = Icons.Filled.CheckCircle,
+                        iconTint = colors.ok,
+                        title = "允许上网",
+                        subtitle = "放行该设备并写入授权名单",
+                        onClick = { controller.approve(device.mac) }
+                    )
+                    HairlineDivider()
+                }
+                if (device.status == SessionStatus.APPROVED) {
+                    SettingRow(
+                        icon = Icons.Filled.Warning,
+                        iconTint = colors.warn,
+                        title = "撤销放行",
+                        subtitle = "立即切断该设备的外网访问",
+                        onClick = { controller.reject(device.mac) }
+                    )
+                    HairlineDivider()
+                }
+                if (device.online) {
+                    SettingRow(
+                        icon = Icons.Filled.Refresh,
+                        iconTint = colors.neutral,
+                        title = "断开连接",
+                        subtitle = "让该设备回到待审批状态",
+                        onClick = { controller.disconnect(device.mac) }
+                    )
+                    HairlineDivider()
+                }
+                SettingRow(
+                    icon = Icons.Filled.Edit,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "重命名",
+                    subtitle = "只改显示名称，按 MAC 记住",
+                    onClick = { controller.renameDevice(device.mac, device.name) }
+                )
+                HairlineDivider()
+                SettingRow(
+                    icon = Icons.Filled.Delete,
+                    iconTint = colors.danger,
+                    title = "从列表移除",
+                    subtitle = "同时撤销授权，下次认证会重新出现",
+                    onClick = { controller.removeDevice(device.mac) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = tabNum),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
