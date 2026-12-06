@@ -113,6 +113,7 @@ import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.tabNum
 import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.DataExport
+import com.yuqi.portal.util.Formatters
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -392,7 +393,7 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     icon = Icons.Filled.Share,
                     iconTint = MaterialTheme.colorScheme.primary,
                     title = "导出数据",
-                    subtitle = "设备流量与访问记录导出为 HTML 报告",
+                    subtitle = "导出 HTML 报告、应用内预览与清除本次数据",
                     onClick = { onOpen(SettingsRoute.EXPORT) }
                 )
                 HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
@@ -1358,6 +1359,7 @@ private fun ExportPage(
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<DataExport.Result?>(null) }
     var lastHtml by remember { mutableStateOf<String?>(null) }
+    var justExported by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val colors = statusColors()
 
@@ -1394,6 +1396,11 @@ private fun ExportPage(
                 InfoRow("设备", "${state.devices.size} 台", true)
                 InfoRow("访问记录", "${state.activityTotal} 条 · ${state.dnsHosts} 个域名", state.activityTotal > 0)
                 InfoRow("记录开关", if (state.activityLog) "已开启" else "已关闭", state.activityLog)
+                InfoRow(
+                    "统计起点",
+                    if (state.statsSince > 0) Formatters.dateTime(state.statsSince) else "尚未开始统计",
+                    state.statsSince > 0
+                )
                 InfoRow("输出格式", "单文件 HTML · 自带样式", true)
             }
         }
@@ -1415,15 +1422,27 @@ private fun ExportPage(
                         if (busy) return@PrimaryAction
                         busy = true
                         scope.launch {
-                            val html = withContext(Dispatchers.Default) {
-                                DataExport.buildHtml(state, controller::activityFor)
+                            // 1.3.5：生成与写入都兜住，异常只落到结果卡里提示，不让它冒泡把应用带崩
+                            val outcome = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val html = DataExport.buildHtml(state, controller::activityFor)
+                                    html to DataExport.save(context, html)
+                                }.getOrElse { error ->
+                                    null to DataExport.Result(
+                                        false,
+                                        "生成失败：${error.message ?: error.javaClass.simpleName}"
+                                    )
+                                }
                             }
-                            val saved = withContext(Dispatchers.IO) { DataExport.save(context, html) }
+                            val html = outcome.first
+                            val saved = outcome.second
                             result = saved
+                            lastHtml = if (saved.ok) html else null
                             busy = false
-                            if (saved.ok) {
-                                lastHtml = html
-                                controller.rememberExport(saved.uri?.toString() ?: saved.filePath)
+                            if (saved.ok && html != null) {
+                                val ref = saved.uri?.toString() ?: saved.filePath
+                                justExported = ref
+                                controller.rememberExport(ref, saved.location)
                             }
                             Toast.makeText(
                                 context,
@@ -1449,6 +1468,14 @@ private fun ExportPage(
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = if (saved.ok) colors.ok else colors.danger
                     )
+                    if (saved.ok && saved.bytes > 0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "文件大小 ${Formatters.bytes(saved.bytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (saved.ok) {
                         Spacer(modifier = Modifier.height(12.dp))
                         PrimaryAction(
@@ -1464,18 +1491,41 @@ private fun ExportPage(
                                 }
                             }
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        // 1.3.5：导出后可以直接交给浏览器或聊天工具，不必先去文件管理器找
+                        SoftButton(
+                            text = "用其他应用打开",
+                            color = MaterialTheme.colorScheme.primary,
+                            enabled = !busy,
+                            onClick = {
+                                val intent = DataExport.viewIntent(context, saved)
+                                if (intent == null) {
+                                    Toast.makeText(context, "报告地址已失效，请重新导出", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val launched = runCatching { context.startActivity(intent) }.isSuccess
+                                    if (!launched) {
+                                        Toast.makeText(
+                                            context,
+                                            "没有可打开 HTML 的应用，请到「下载/域启」查看",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        )
                     }
                 }
             }
         }
 
-        state.lastExportRef?.let { ref ->
+        // 刚导出的那一份已经在上面「导出完成」卡里给了入口，这里不再重复一次
+        state.lastExportRef?.takeIf { it != justExported }?.let { ref ->
             item(key = "last") {
                 SectionCard {
                     SectionTitle(title = "上次导出的报告", subtitle = "保留在本机，可直接预览")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = ref,
+                        text = state.lastExportLabel ?: ref,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
@@ -1654,13 +1704,13 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.3.3 在 1.3.2 基础上继续更新")
+                SectionTitle(title = "本次更新", subtitle = "v1.3.5 在 1.3.4 基础上做导出与报告的可靠性修复")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("识别更准：修正王者荣耀包名，微信 / 抖音 / QQ 等补全专属域名；共用 CDN 域名改标为平台服务，不再把抖音认成今日头条、把微信认成 QQ")
-                UpdateLine("本机提示：本机既开热点又连自己热点时，实时页与设备列表会明确标出「本设备 / 本机」，并说明流量会重复计入")
-                UpdateLine("导出增强：新增「清除本次数据」，清空后从下一轮重新统计；导出成功可直接在应用内预览 HTML")
-                UpdateLine("报告预览：导出页新增「查看上次报告」与三级预览页，WebView 只读渲染，不用再去文件管理器找文件")
-                UpdateLine("稳定性：导出文件引用持久化，重启应用后仍能查看最近一次报告")
+                UpdateLine("导出不再可能把应用带崩：报告生成与写盘全程兜底，出错只在结果卡里显示「导出失败」与原因并给出重试提示，不再无提示退回桌面")
+                UpdateLine("报告可以直接交给别的应用：导出完成卡新增「用其他应用打开」，一键交给浏览器或聊天工具，不必先去文件管理器找；Android 10 以下通过 FileProvider 临时授权")
+                UpdateLine("报告文件名改成中文：写入「下载/域启/域启报告-年月日-时分秒.html」，在下载目录里一眼能认出来，不再是 yuqi-report 一串英文")
+                UpdateLine("报告内标注更明确：本机设备带「本机」标，报告顶部写明统计起点，拿到报告的人不会把本机流量当成访客流量")
+                UpdateLine("导出完成卡显示文件大小，确认报告确实写进去了")
             }
         }
 
@@ -1718,6 +1768,10 @@ private fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.3.5", "导出全程兜底不再带崩应用、报告可用其他应用打开、报告文件名中文化与本机/统计起点标注")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.4", "清除数据真正归零、本机设备防误删、本机地址缓存、导出页统计起点与更清晰的报告入口")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.3", "应用与包名识别修正、本机热点标识、导出页清除数据与 HTML 应用内预览")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.2", "应用库扩到 330 个、门户 PC 版与电脑名识别、安全中心与实时刷新设置")

@@ -72,6 +72,10 @@ data class UiState(
     val selfIps: List<String> = emptyList(),
     /** 上一次导出 HTML 的引用（content:// 或文件绝对路径），1.3.3 起用于应用内预览。 */
     val lastExportRef: String? = null,
+    /** 上一次导出的位置文案（下载/域启/xxx.html），1.3.4：避免在界面里直接展示 content:// 地址。 */
+    val lastExportLabel: String? = null,
+    /** 本次统计的起点（启动门户或清除数据的时间），1.3.4 起用于导出页说明。 */
+    val statsSince: Long = 0L,
     val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""

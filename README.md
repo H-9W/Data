@@ -7,7 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.3.3-0F766E)
+![Version](https://img.shields.io/badge/version-1.3.5-0F766E)
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/H-9W/Data/total?color=0F766E)](https://github.com/H-9W/Data/releases)
 
@@ -30,11 +30,11 @@
 ## 界面预览
 
 <div align="center">
-  <img src="docs/screenshots/v133-main.png" width="240" alt="实时页（v1.3.3 真机截图）">
-  <img src="docs/screenshots/v133-settings.png" width="240" alt="设置页（v1.3.3 真机截图）">
-  <img src="docs/screenshots/v133-export.png" width="240" alt="导出数据（v1.3.3 真机截图）">
+  <img src="docs/screenshots/v133-main.png" width="240" alt="实时页（真机截图）">
+  <img src="docs/screenshots/v135-settings.png" width="240" alt="设置页（v1.3.5 真机截图）">
+  <img src="docs/screenshots/v135-export.png" width="240" alt="导出数据（v1.3.5 真机截图）">
   <img src="docs/screenshots/v132-portal-pc.png" width="240" alt="PC 端门户（v1.3.2 桌面渲染）">
-  <p><sub>实时 · 设置 · 导出数据 · PC 端门户（v1.3.3：识别修正、本机标识、导出清除与 HTML 预览）</sub></p>
+  <p><sub>实时 · 设置 · 导出数据 · PC 端门户（v1.3.5：导出全程兜底、报告可用其他应用打开、报告文件名中文化）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -57,7 +57,7 @@
 | 门户页面 | 访客端 Web 门户：PC 宽屏两列表单与桌面留白，手机端保持单列；自动识别系统与浏览器并展示电脑名称（NetBIOS 查询，失败回退系统描述） |
 | 应用识别 | 内置 336 条域名特征库（社交、购物、影音、出行、金融、办公、教育与游戏），访问记录显示应用名与包名；共用 CDN 域名标为平台服务，避免把抖音认成今日头条 |
 | 本机标识 | 本机既开热点、又连自己热点时，实时页给出提示，设备列表与详情页用「本机 / 本设备」徽标标出，避免误当访客断开 |
-| 导出数据 | 每台设备的流量、在线状态、接入时间与访问记录生成单文件 HTML；支持应用内三级页预览、查看上次报告、清除本次数据后重新统计 |
+| 导出数据 | 每台设备的流量、在线状态、接入时间与访问记录生成单文件 HTML（`域启报告-年月日-时分秒.html`）；支持应用内三级页预览、查看上次报告、清除本次数据后重新统计（清除按计数基线真正归零）、「用其他应用打开」直接交给浏览器或聊天工具；生成与写盘全程兜底，失败只在结果卡里提示 |
 | 安全中心 | 安全评分 + 逐项风险检查；通知、电池优化、准入权限每 2 秒实时复查；一键加固；刷新间隔 1/2/3/5 秒即时生效 |
 | 安全加固 | 网卡名 / 网关参数执行前白名单校验；门户服务限制请求体与请求头大小；导出报告对全部动态文本做 HTML 转义 |
 | 界面设计 | 全新设计语言：大圆角卡片、发丝描边分层、等宽数字、悬浮式底部导航、页面级过渡动画，明暗双主题跟随系统 |
@@ -124,25 +124,28 @@ flowchart LR
 | UI | Jetpack Compose + Material 3（Compose BOM 2024.12.01） |
 | 架构 | 单 Activity + Controller 状态流（`StateFlow`）+ 前台服务 |
 | 网络 | 内置轻量 HTTP 门户服务，热点网卡与网关探测 |
-| 系统能力 | Root Shell、`iptables` 规则读写、会话与设备流量统计 |
+| 系统能力 | Root Shell、`iptables` 规则读写、会话与设备流量统计、NetBIOS 名称查询（UDP 137，800ms 超时） |
+| 数据与导出 | 单文件 HTML 报告：Android 10+ 走 `MediaStore` 写入「下载/域启」，10 以下经 `FileProvider` 授权分享；报告可在应用内 WebView 只读预览 |
+| 桌面小组件 | App Widget（RemoteViews）展示运行状态、已连设备数与上下行速率，点击回到应用，随服务状态推送刷新 |
 | 构建 | AGP + Kotlin，`compileSdk 36` / `minSdk 26` |
 
 ## 项目结构
 
 ```text
 app/src/main/
-├── assets/portal/index.html          # 访客门户页面
+├── assets/portal/index.html          # 访客门户页面（手机单列 / PC 宽屏两套布局）
 ├── java/com/yuqi/portal/
 │   ├── MainActivity.kt               # 应用入口与标签导航
-│   ├── core/                         # 状态、热点探测、Root、设置存储
+│   ├── core/                         # 状态、热点探测、Root / Shizuku、设置存储
 │   ├── firewall/                     # iptables 访问控制
-│   ├── monitor/                      # 设备监测与流量统计
-│   ├── server/                       # 门户 HTTP 服务
+│   ├── monitor/                      # 设备监测、流量统计与访问记录（DeviceActivityStore）
+│   ├── server/                       # 门户 HTTP 服务、DNS 引导与解析统计
 │   ├── service/                      # 前台服务
 │   ├── session/                      # 认证会话管理
-│   ├── ui/                           # 仪表盘 / 设备 / 设置 与主题
-│   └── util/                         # 格式化工具
-└── res/                              # 资源与主题
+│   ├── ui/                           # 实时 / 权限 / 设置、主题与图表组件
+│   ├── util/                         # 格式化、应用识别、客户端识别、PC 名称查询、数据导出
+│   └── widget/                       # 桌面小组件（PortalWidget / PortalWidgetProvider）
+└── res/                              # 资源、主题、小组件布局与 FileProvider 路径
 ```
 
 ## 本地构建
@@ -202,6 +205,8 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.3.5 | 在 1.3.4 基础上做导出与报告的可靠性修复：真机上点「导出为 HTML」后应用直接退回桌面（生成与写盘之间没有任何兜底，异常会冒泡到 Compose 协程把进程带走），现在报告生成与写入全程 `runCatching`，出错只在「导出失败」卡里显示原因并给出重试提示，不会再静默丢界面；导出完成卡新增「用其他应用打开」，直接交给浏览器或聊天工具，Android 10 以下通过 `FileProvider`（authority `${applicationId}.files`，只暴露 `exports/`）临时授权；报告文件名改中文（`域启报告-年月日-时分秒.html`），下载目录里一眼可辨；报告内为本机设备加「本机」标、顶部写明统计起点，避免把本机流量当成访客流量；导出完成卡显示文件大小；版本 1.3.5 / versionCode 27 |
+| v1.3.4 | 在 1.3.3 基础上做修复与优化：「清除本次数据」原来只清了内存里的设备条目，而 iptables 计数是内核累计值，下一轮采样（约 2 秒）就把历史总量又读了回来——现在按清零时刻记录每个 IP 的计数基线，之后只上报增量，规则被重建导致计数掉回 0 时基线自动下移，流量与累计值真正从 0 开始；清除时同时归零内置 DNS 的查询数与不同域名数，导出页不再出现「0 条记录 / N 个域名」的自相矛盾；本机连接自己热点时，设备卡隐藏「断开连接 / 移除」，只保留改名，避免误操作切断本机网络；本机地址从「每 2 秒枚举网卡」改为 10 秒缓存，启停门户与切换热点时立即失效重读；导出页新增「统计起点」，上次报告显示为「下载/域启/xxx.html」而不是一长串 content:// 地址，刚导出的那一份不再重复出现两次；版本 1.3.4 / versionCode 26 |
 | v1.3.3 | 在 1.3.2 基础上继续更新：应用与包名识别修正——王者荣耀改为 `com.tencent.tmgp.sgame`，微信补 `mmbiz.qpic.cn`、抖音补 `iesdouyin.com` 等专属域名，`qq.com` / `snssdk.com` / `alicdn.com` / `tbcdn.cn` / `163.com` / `sinaimg.cn` 等共用 CDN 域名从具体应用移出，改标为腾讯 / 字节跳动 / 阿里巴巴 / 网易 / 新浪平台服务，不再把抖音识别成今日头条、把微信图片识别成 QQ；本机连接自己热点时，实时页新增「本机也连接了这个热点」提示卡，设备列表与详情页用「本机 / 本设备」徽标标出并说明流量会重复计入；导出页新增「清除本次数据」（清空设备列表、流量与访问记录，保留授权、设置和已导出文件，下一轮重新统计），以及「查看 HTML 报告 / 查看上次报告」与三级预览页，WebView 只读渲染导出文件，不必再去文件管理器查找；导出文件引用持久化，重启应用仍可查看最近一次报告；版本 1.3.3 / versionCode 25 |
 | v1.3.2 | 在 1.3.1 基础上继续更新：应用识别库从 60 余条扩到 330 条，覆盖微信 / QQ / 抖音 / 快手 / 小红书 / 淘宝 / 天猫 / 京东 / 拼多多 / 美团 / 饿了么 / 携程 / 12306 / 高德 / 百度 / 知乎 / 钉钉 / WPS / 腾讯会议 / 各大银行 / 主流游戏与 Google / 微软 / Apple 等海外服务，访问记录与导出报告直接显示应用名与包名；门户升级 PC 端：宽屏两列表单与桌面留白，自动识别 Windows / macOS / Linux / ChromeOS 与 Edge / Chrome / Firefox / Safari 等浏览器，并通过 NetBIOS 名称查询（UDP 137，800ms 超时）显示真实电脑名（如 DESKTOP-XXXX），查询异步执行不阻塞门户；设置新增「安全中心」：安全评分、逐项风险检查、通知 / 电池优化 / 准入权限每 2 秒实时复查，支持一键加固；新增实时设置：刷新间隔 1 / 2 / 3 / 5 秒即时生效，访问记录与 DNS 引导就地开关；稳定性与安全：UA 只保留摘要、电脑名查询失败自动回退系统描述、持续 HTML 转义；版本 1.3.2 / versionCode 24 |
 | v1.3.1 | 在 1.3 基础上继续更新：实时页去掉「最近访问」卡片，访问记录只在「权限 → 点击某台设备 → 二级详情」里展示，避免管理页被访客域名刷屏；访问记录升级为「应用名 + 包名」，按内置域名特征库推断（微信 / 抖音 / 淘宝 / Google 等 60 余个常见应用与系统服务），未命中标为「未识别应用」并保留原始域名，界面标注「推断」；设置新增「导出数据」，把每台设备的上下行流量、在线状态、接入时间与访问记录生成单文件 HTML，写入「下载/域启」，Android 10+ 走 MediaStore 无需存储权限，10 以下退到应用私有目录；导出文本全部 HTML 转义，防止访客可控的设备名 / 域名注入标签，文件写入放到 IO 线程；流畅度与稳定性：实时页少了每条访问都触发重组的卡片，详情页按访问版本号重组，导出节流不阻塞主线程；版本 1.3.1 / versionCode 23 |
@@ -225,6 +230,8 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.3.5 | `Yuqi-Portal-v1.3.5.apk` |
+| v1.3.4 | `Yuqi-Portal-v1.3.4.apk` |
 | v1.3.3 | `Yuqi-Portal-v1.3.3.apk` |
 | v1.3.2 | `Yuqi-Portal-v1.3.2.apk` |
 | v1.3.1 | `Yuqi-Portal-v1.3.1.apk` |

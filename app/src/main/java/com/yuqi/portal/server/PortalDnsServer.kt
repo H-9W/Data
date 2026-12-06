@@ -59,6 +59,15 @@ class PortalDnsServer(
 
     fun lastQueryHost(): String = lastHost
 
+    /** 1.3.4：清零统计口径（查询数 / 不同域名数），不中断正在运行的 DNS 服务。 */
+    fun resetStats() {
+        queryCount.set(0)
+        answerCount.set(0)
+        synchronized(hostSet) { hostSet.clear() }
+        lastHost = ""
+        lastQueryAt = 0L
+    }
+
     fun start(): Boolean {
         if (running) return true
         return try {

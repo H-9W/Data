@@ -487,7 +487,16 @@ private fun DeviceCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                when (device.status) {
+                // 本机自己：断开 / 移除都会打断自己的网络，这里只保留改名，其余入口不显示
+                if (isSelf) {
+                    Text(
+                        text = "本机设备 · 已跳过断开与移除",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    when (device.status) {
                     SessionStatus.PENDING -> {
                         // 共享密码模式由访客自己登录放行，管理端不再提供「允许 / 拒绝」
                         if (!passwordMode) {
@@ -545,6 +554,7 @@ private fun DeviceCard(
                             color = colors.danger
                         )
                     }
+                    }
                 }
                 IconAction(
                     icon = Icons.Filled.Edit,
@@ -552,12 +562,14 @@ private fun DeviceCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onRename
                 )
-                IconAction(
-                    icon = Icons.Filled.Delete,
-                    description = "移除",
-                    tint = colors.danger,
-                    onClick = onRemove
-                )
+                if (!isSelf) {
+                    IconAction(
+                        icon = Icons.Filled.Delete,
+                        description = "移除",
+                        tint = colors.danger,
+                        onClick = onRemove
+                    )
+                }
             }
         }
     }

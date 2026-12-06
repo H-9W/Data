@@ -58,6 +58,8 @@ class PortalController private constructor(context: Context) {
             }
 
         private const val HISTORY_SIZE = 60
+        /** 本机地址缓存时间（1.3.4）：无需每轮采样都枚举网卡。 */
+        private const val SELF_IP_TTL_MS = 10_000L
         private const val LOG_LIMIT = 240
         private const val HOTSPOT_GRACE_MS = 15_000L
         private const val RULE_CHECK_TICKS = 8
@@ -128,8 +130,15 @@ class PortalController private constructor(context: Context) {
     private val settings = SettingsStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private var selfIpsCache: List<String> = emptyList()
+    private var selfIpsCacheAt = 0L
+
     private val _uiState = MutableStateFlow(
-        UiState(lastExportRef = settings.lastExportRef, sampleIntervalMs = settings.sampleIntervalMs)
+        UiState(
+            lastExportRef = settings.lastExportRef,
+            lastExportLabel = settings.lastExportLabel,
+            sampleIntervalMs = settings.sampleIntervalMs
+        )
     )
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
@@ -419,6 +428,7 @@ class PortalController private constructor(context: Context) {
             runCatching {
                 detectEnvironment(forceLog = true)
                 if (running && firewall != null && hotspot != null) reinstallRules()
+                invalidateSelfIps()
                 tick()
                 if (running) runSelfProbes()
             }.onFailure {
@@ -437,6 +447,7 @@ class PortalController private constructor(context: Context) {
             starting = true
         }
         _uiState.update { it.copy(starting = true, scanning = true) }
+        invalidateSelfIps()
         scope.launch {
             try {
                 log("开始启动门户")
@@ -495,7 +506,8 @@ class PortalController private constructor(context: Context) {
                         hotspot = detected,
                         portalListening = true,
                         dnsReady = dnsStarted,
-                        dnsHijack = settings.dnsHijack
+                        dnsHijack = settings.dnsHijack,
+                        statsSince = System.currentTimeMillis()
                     )
                 }
                 log("HTTP 门户已就绪：0.0.0.0:$port（DNS 引导：${if (dnsStarted) "已启用" else "未启用"}），正在后台应用拦截规则")
@@ -580,6 +592,7 @@ class PortalController private constructor(context: Context) {
 
     fun stopPortal() {
         synchronized(this) { starting = false }
+        invalidateSelfIps()
         scope.launch {
             runCatching {
                 running = false
@@ -1155,7 +1168,8 @@ class PortalController private constructor(context: Context) {
                 totalUpBytes = 0,
                 totalDownBytes = 0,
                 upHistory = List(HISTORY_SIZE) { 0L },
-                downHistory = List(HISTORY_SIZE) { 0L }
+                downHistory = List(HISTORY_SIZE) { 0L },
+                statsSince = System.currentTimeMillis()
             )
         }
         log("已重置流量统计与设备缓存（授权记录保留）")
@@ -1169,19 +1183,24 @@ class PortalController private constructor(context: Context) {
     }
 
     /** 1.3.3：导出成功后记住文件引用，导出页可再次预览。 */
-    fun rememberExport(ref: String?) {
+    fun rememberExport(ref: String?, label: String? = null) {
         settings.lastExportRef = ref
-        _uiState.update { it.copy(lastExportRef = ref) }
+        settings.lastExportLabel = label
+        _uiState.update { it.copy(lastExportRef = ref, lastExportLabel = label) }
     }
 
     /** 1.3.3：清除本次统计（流量 + 访问记录），保留授权与设置，便于下一轮重新导出。 */
     fun clearReportData() {
         activity.clear()
+        // DNS 的查询数与不同域名数也要归零，否则「0 条记录 / N 个域名」会自相矛盾
+        dnsServer?.resetStats()
         resetTrafficStats()
         _uiState.update {
             it.copy(
                 activityTotal = 0,
                 recentVisits = emptyList(),
+                dnsHosts = 0,
+                dnsQueries = 0L,
                 activityVersion = System.currentTimeMillis()
             )
         }
@@ -1428,8 +1447,7 @@ class PortalController private constructor(context: Context) {
                 activityTotal = activity.totalVisits,
                 recentVisits = activity.recent(8),
                 activityVersion = activity.totalVisits.toLong(),
-                selfIps = localIpv4s(),
-                lastExportRef = settings.lastExportRef,
+                selfIps = selfIps(),
                 lastSampleAt = now,
                 devices = devices.values.toList(),
                 onlineCount = devices.values.count { device -> device.online },
@@ -1704,6 +1722,26 @@ class PortalController private constructor(context: Context) {
         }
         result
     }.getOrDefault(emptyList())
+
+    /**
+     * 本机地址的缓存版本（1.3.4）。
+     *
+     * 枚举网卡本身不贵，但每 2 秒一次、每轮都分配一批对象没有必要；
+     * 地址变化（连上/断开热点）通常以秒计，10 秒的缓存足够跟上，又不会让轮询白白做重复工作。
+     */
+    private fun selfIps(): List<String> {
+        val now = System.currentTimeMillis()
+        if (now - selfIpsCacheAt < SELF_IP_TTL_MS) return selfIpsCache
+        val fresh = localIpv4s()
+        selfIpsCache = fresh
+        selfIpsCacheAt = now
+        return fresh
+    }
+
+    /** 连接状态可能刚变（启停门户、切换热点），下一轮重新读一次网卡地址。 */
+    private fun invalidateSelfIps() {
+        selfIpsCacheAt = 0L
+    }
 
     private fun appendHistory(previous: List<Long>, value: Long): List<Long> {
         val list = if (previous.isEmpty()) {

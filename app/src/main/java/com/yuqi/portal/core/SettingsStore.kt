@@ -85,6 +85,16 @@ class SettingsStore(context: Context) : SessionSettings {
             }
         }
 
+    /** 上一次导出给人看的位置（「下载/域启/xxx.html」），1.3.4：导出页不必显示一长串 content:// 地址。 */
+    var lastExportLabel: String?
+        get() = prefs.getString(KEY_LAST_EXPORT_LABEL, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) remove(KEY_LAST_EXPORT_LABEL)
+                else putString(KEY_LAST_EXPORT_LABEL, value)
+            }
+        }
+
     /** 多核并行度：1（关闭）~4，配合 Root 使用。 */
     var workerCount: Int
         get() = prefs.getInt(KEY_WORKERS, 1).coerceIn(1, RootShell.MAX_WORKERS)
@@ -174,6 +184,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_ACTIVITY = "activity_log"
         private const val KEY_SAMPLE_INTERVAL = "sample_interval_ms"
         private const val KEY_LAST_EXPORT = "last_export_ref"
+        private const val KEY_LAST_EXPORT_LABEL = "last_export_label"
                 private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_SAMPLE_INTERVAL_MS = 2000

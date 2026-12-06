@@ -86,6 +86,16 @@ class ClientMonitor(
     private val hiddenIps = HashSet<String>()
     private val hiddenMacs = HashSet<String>()
 
+    /**
+     * iptables 计数是内核累计值，清空 [entries] 并不会让它归零（1.3.4 修复）。
+     * 这里记住「清零时刻」的每个 IP 计数，之后上报增量，统计才真的从 0 开始。
+     */
+    private val baselineUp = HashMap<String, Long>()
+    private val baselineDown = HashMap<String, Long>()
+    private var baselinePending = false
+    /** 清零过一轮之后为 true：此后新接入的设备也从它出现那一刻开始计数。 */
+    private var baselineActive = false
+
     /** 最近一次网络状态原始输出与读取时间：dumpsys 开销大，按 [STATE_CACHE_MS] 复用。 */
     @Volatile
     private var stateCache: NetworkState? = null
@@ -132,6 +142,14 @@ class ClientMonitor(
 
         // 以下只操作内存结构，临界区短，门户请求不会被采样拖住
         synchronized(dataLock) {
+            // 已请求清零：把当前累计计数记为基线，本轮上报的数值才会从 0 开始
+            if (baselinePending) {
+                baselineUp.clear()
+                baselineDown.clear()
+                baselineUp.putAll(upMap)
+                baselineDown.putAll(downMap)
+                baselinePending = false
+            }
             val allIps = LinkedHashSet<String>()
             allIps += entries.keys
             allIps += neighbors.keys
@@ -146,10 +164,17 @@ class ClientMonitor(
                 val neighbor = neighbors[ip]
                 val tether = tetherClients[ip]
                 var entry = entries[ip]
+                val rawUp = upMap[ip] ?: 0L
+                val rawDown = downMap[ip] ?: 0L
 
                 if (entry == null) {
                     // 只有出现在邻居表 / 系统共享列表中的设备才自动建档，避免读到无关 IP
                     if (neighbor == null && tether == null) continue
+                    // 清零之后才接入的设备：以它第一次出现时的计数为基线，避免继承清零前的累计值
+                    if (baselineActive) {
+                        baselineUp[ip] = rawUp
+                        baselineDown[ip] = rawDown
+                    }
                     entry = Entry(
                         mac = neighbor?.mac ?: tether?.mac ?: "ip:$ip",
                         firstSeen = now,
@@ -200,8 +225,13 @@ class ClientMonitor(
                 }
                 entry.wasOnline = online
 
-                val up = upMap[ip] ?: 0L
-                val down = downMap[ip] ?: 0L
+                // 规则被重建时内核计数会掉回 0，比基线还小：这时把基线跟着下移，避免长期显示 0
+                val baseUp = baselineUp[ip] ?: 0L
+                if (rawUp < baseUp) baselineUp[ip] = rawUp
+                val baseDown = baselineDown[ip] ?: 0L
+                if (rawDown < baseDown) baselineDown[ip] = rawDown
+                val up = (rawUp - (baselineUp[ip] ?: 0L)).coerceAtLeast(0L)
+                val down = (rawDown - (baselineDown[ip] ?: 0L)).coerceAtLeast(0L)
                 val elapsed = now - entry.lastSampleAt
                 val upBps = if (online && entry.lastSampleAt > 0) {
                     SpeedCalculator.rate(entry.upBytes, up, elapsed)
@@ -313,6 +343,11 @@ class ClientMonitor(
             hiddenMacs.clear()
             stateCache = null
             stateCacheAt = 0L
+            baselineUp.clear()
+            baselineDown.clear()
+            // 下一轮采样先把当前内核计数记为基线，本轮及之后的累计值才从 0 开始
+            baselinePending = true
+            baselineActive = true
         }
     }
 

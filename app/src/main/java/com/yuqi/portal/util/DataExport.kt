@@ -2,10 +2,12 @@ package com.yuqi.portal.util
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.DeviceSnapshot
 import com.yuqi.portal.core.UiState
@@ -33,7 +35,9 @@ object DataExport {
         val ok: Boolean,
         val location: String,
         val uri: Uri? = null,
-        val filePath: String? = null
+        val filePath: String? = null,
+        /** 1.3.5：报告字节数，导出完成卡里直接显示大小。 */
+        val bytes: Long = 0L
     )
 
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
@@ -72,6 +76,7 @@ object DataExport {
             .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:#3f4f4b}
             .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;background:#e8f6f1;color:#0f766e}
             .pill.off{background:#f1f3f2;color:#6b7a76}
+            .pill.host{background:#fff4e5;color:#92400e}
             .empty{color:#6b7a76;font-size:13px;padding:8px 0}
             .note{color:#6b7a76;font-size:12px;margin-top:18px}
             @media (prefers-color-scheme:dark){
@@ -81,6 +86,7 @@ object DataExport {
               .sub,.meta,.note,.empty,th,.stat span{color:#93a5a0}
               .pill{background:#123a33;color:#7fe3d0}
               .pill.off{background:#1c2723;color:#93a5a0}
+              .pill.host{background:#3a2a12;color:#f0c48a}
               .mono{color:#b7c9c4}
             }
             </style>
@@ -108,6 +114,10 @@ object DataExport {
         }
         builder.append(" · 门户端口 ${state.port}")
         builder.append(" · 访问记录").append(if (state.activityLog) "已开启" else "已关闭")
+        // 1.3.5：报告里也标出统计起点，拿到报告的人知道这份数据从什么时候开始算
+        if (state.statsSince > 0) {
+            builder.append(" · 统计起点 ").append(humanTime.format(Date(state.statsSince)))
+        }
         builder.append("</div>")
         builder.append("</div>")
 
@@ -115,7 +125,7 @@ object DataExport {
             builder.append("<div class=\"card\"><div class=\"empty\">当前没有设备记录。访客连接热点并通过门户后，这里会出现设备与流量明细。</div></div>")
         } else {
             for (device in state.devices) {
-                appendDevice(builder, device, activityOf(device))
+                appendDevice(builder, device, activityOf(device), device.ip.isNotBlank() && device.ip in state.selfIps)
             }
         }
 
@@ -125,9 +135,17 @@ object DataExport {
         return builder.toString()
     }
 
-    private fun appendDevice(builder: StringBuilder, device: DeviceSnapshot, entries: List<ActivityEntry>) {
+    private fun appendDevice(
+        builder: StringBuilder,
+        device: DeviceSnapshot,
+        entries: List<ActivityEntry>,
+        isSelf: Boolean = false
+    ) {
         builder.append("<div class=\"card\">")
-        builder.append("<h2>${esc(device.name.ifBlank { device.ip })}</h2>")
+        builder.append("<h2>${esc(device.name.ifBlank { device.ip })}")
+        // 1.3.5：本机也连在同一个小热点上时，报告里明确标出来，避免把本机流量当成访客流量
+        if (isSelf) builder.append(" <span class=\"pill host\">本机</span>")
+        builder.append("</h2>")
         builder.append("<div class=\"meta\">")
         builder.append(esc(device.model.ifBlank { "未知机型" })).append(" · ")
         builder.append(esc(device.ip)).append(" · ")
@@ -178,7 +196,8 @@ object DataExport {
 
     /** 写入「下载/域启」，Android 10 以下退到应用私有目录。 */
     fun save(context: Context, html: String): Result {
-        val name = "yuqi-report-${stamp.format(Date())}.html"
+        val name = "域启报告-${stamp.format(Date())}.html"
+        val payload = html.toByteArray(Charsets.UTF_8)
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
@@ -191,22 +210,38 @@ object DataExport {
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: return Result(false, "系统没有返回可写位置")
                 resolver.openOutputStream(uri)?.use { output ->
-                    output.write(html.toByteArray(Charsets.UTF_8))
+                    output.write(payload)
                 } ?: run {
                     resolver.delete(uri, null, null)
                     return Result(false, "无法写入下载目录")
                 }
                 val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 resolver.update(uri, done, null, null)
-                Result(true, "下载/域启/$name", uri)
+                Result(true, "下载/域启/$name", uri, bytes = payload.size.toLong())
             } else {
                 val dir = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
                 val file = File(dir, name)
-                file.writeText(html, Charsets.UTF_8)
-                Result(true, file.absolutePath, filePath = file.absolutePath)
+                file.writeBytes(payload)
+                Result(true, file.absolutePath, filePath = file.absolutePath, bytes = payload.size.toLong())
             }
         }.getOrElse { error ->
             Result(false, error.message ?: "导出失败")
+        }
+    }
+
+    /**
+     * 1.3.5：把导出结果转成「用其他应用打开」的 Intent。
+     * 10+ 直接用 MediaStore 的 content:// 地址；更低版本走 FileProvider 临时授权。
+     */
+    fun viewIntent(context: Context, saved: Result): Intent? {
+        val uri = saved.uri ?: saved.filePath?.let { path ->
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.files", File(path))
+            }.getOrNull()
+        } ?: return null
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "text/html")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
 
