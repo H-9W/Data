@@ -1,5 +1,9 @@
 package com.yuqi.portal.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -81,6 +85,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.ActivationMode
@@ -103,12 +108,14 @@ import com.yuqi.portal.ui.components.StatusPill
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.tabNum
+import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.DataExport
+import kotlinx.coroutines.delay
 
 private const val GITHUB_URL = "https://github.com/H-9W/Data"
 private const val GITHUB_REPO = "H-9W/Data"
 
-private enum class SettingsRoute { HOME, ACTIVATION, AUTH, NETWORK, MAINTENANCE, LOGS, EXPORT, ABOUT }
+private enum class SettingsRoute { HOME, ACTIVATION, AUTH, SECURITY, NETWORK, MAINTENANCE, LOGS, EXPORT, ABOUT }
 
 private enum class LogFilter(val label: String) {
     ALL("全部"), WARN("异常"), NORMAL("常规")
@@ -193,6 +200,16 @@ fun SettingsScreen(controller: PortalController) {
                         onBack = { go(SettingsRoute.HOME) }
                     )
 
+                    SettingsRoute.SECURITY -> SecurityPage(
+                        view = view,
+                        onActivityLog = controller::setActivityLog,
+                        onDnsHijack = controller::setDnsHijack,
+                        onAuthMode = controller::setAuthMode,
+                        onSampleInterval = controller::setSampleInterval,
+                        onOpenActivation = { go(SettingsRoute.ACTIVATION) },
+                        onBack = { go(SettingsRoute.HOME) }
+                    )
+
                     SettingsRoute.NETWORK -> NetworkPage(
                         view = view,
                         onSaveOverrides = { iface, gateway -> controller.updateOverrides(iface, gateway) },
@@ -262,7 +279,11 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     )
                     StatBlock(
                         label = "认证模式",
-                        value = if (view.authMode == AuthMode.PASSWORD) "共享密码" else "管理员审批",
+                        value = when (view.authMode) {
+                            AuthMode.PASSWORD -> "共享密码"
+                            AuthMode.APPROVAL -> "管理员审批"
+                            AuthMode.OPEN -> "免认证"
+                        },
                         modifier = Modifier.weight(1.3f),
                         valueStyle = MaterialTheme.typography.titleMedium
                     )
@@ -291,12 +312,25 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     icon = Icons.Filled.Person,
                     iconTint = colors.warn,
                     title = "认证与上网密码",
-                    subtitle = if (view.authMode == AuthMode.PASSWORD) {
-                        "访客输入共享密码即可上网"
-                    } else {
-                        "访客提交后由管理员放行"
+                    subtitle = when (view.authMode) {
+                        AuthMode.PASSWORD -> "访客输入共享密码即可上网"
+                        AuthMode.APPROVAL -> "访客提交后由管理员放行"
+                        AuthMode.OPEN -> "免认证：连上热点直接上网，不记录域名"
                     },
                     onClick = { onOpen(SettingsRoute.AUTH) }
+                )
+            }
+        }
+
+        item(key = "group-security") {
+            SectionCard(padding = 8.dp) {
+                SettingRow(
+                    icon = Icons.Filled.Lock,
+                    iconTint = colors.ok,
+                    title = "安全中心",
+                    subtitle = "安全评分、权限实时状态与刷新节奏",
+                    value = if (view.authMode == AuthMode.OPEN || !view.hasCustomPassword) "待加固" else "已加固",
+                    onClick = { onOpen(SettingsRoute.SECURITY) }
                 )
             }
         }
@@ -761,6 +795,295 @@ private fun InfoRow(label: String, value: String, ok: Boolean) {
     }
 }
 
+// ---------------- 安全中心 ----------------
+
+private data class SecuritySnapshot(
+    val notifications: Boolean,
+    val batteryUnrestricted: Boolean
+)
+
+private fun readSecuritySnapshot(context: Context): SecuritySnapshot {
+    val notifications = runCatching {
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }.getOrDefault(false)
+    val power = context.getSystemService(PowerManager::class.java)
+    val battery = runCatching {
+        power?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+    return SecuritySnapshot(notifications, battery)
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    runCatching { context.startActivity(intent) }
+        .onFailure { Toast.makeText(context, "无法打开通知设置", Toast.LENGTH_SHORT).show() }
+}
+
+private fun openBatterySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    runCatching { context.startActivity(intent) }
+        .onFailure { Toast.makeText(context, "无法打开电池优化设置", Toast.LENGTH_SHORT).show() }
+}
+
+/**
+ * 安全中心（1.3.2）：
+ * 把散落在各页的安全相关开关集中成一张体检表 —— 评分、逐项风险、系统权限实时状态、
+ * 采样节奏（1/2/3/5 秒，立即作用到下一次轮询）。
+ */
+@Composable
+private fun SecurityPage(
+    view: SettingsView,
+    onActivityLog: (Boolean) -> Unit,
+    onDnsHijack: (Boolean) -> Unit,
+    onAuthMode: (AuthMode) -> Unit,
+    onSampleInterval: (Int) -> Unit,
+    onOpenActivation: () -> Unit,
+    onBack: () -> Unit
+) {
+    val colors = statusColors()
+    val context = LocalContext.current
+    var snapshot by remember { mutableStateOf(readSecuritySnapshot(context)) }
+
+    // 权限会被用户在系统设置里随时改动，这里每 2 秒重新读一次，回到页面即是最新状态
+    LaunchedEffect(Unit) {
+        while (true) {
+            snapshot = readSecuritySnapshot(context)
+            delay(2000)
+        }
+    }
+
+    val risks = remember(
+        view.authMode, view.hasCustomPassword, view.activityLog,
+        view.dnsHijack, view.pendingCount, view.shellReady, snapshot
+    ) {
+        buildList {
+            if (view.authMode == AuthMode.OPEN) {
+                add("免认证已开启：连上热点的设备无需验证即可上网" to false)
+            }
+            if (!view.hasCustomPassword && view.authMode != AuthMode.OPEN) {
+                add("仍在使用默认密码 12345678" to false)
+            }
+            if (!view.activityLog) add("访问记录已关闭，设备详情看不到应用" to false)
+            if (!view.dnsHijack) add("DNS 引导已关闭，弱网下可能不弹认证页" to false)
+            if (!view.shellReady) add("准入引擎未就绪，无法拦截未认证设备" to false)
+            if (view.pendingCount > 0) add("${view.pendingCount} 台设备等待审批" to false)
+            if (!snapshot.notifications) add("通知权限未开启，新设备提醒会被系统拦截" to false)
+            if (!snapshot.batteryUnrestricted) add("未加入电池优化白名单，后台可能被限频" to false)
+        }
+    }
+
+    val score = 55 +
+        when (view.authMode) {
+            AuthMode.PASSWORD -> 20
+            AuthMode.APPROVAL -> 25
+            AuthMode.OPEN -> 0
+        } +
+        (if (view.hasCustomPassword) 10 else 0) +
+        (if (view.activityLog) 5 else 0) +
+        (if (view.dnsHijack) 5 else 0) +
+        (if (view.shellReady) 5 else 0)
+    val level = when {
+        score >= 85 -> "优秀"
+        score >= 70 -> "良好"
+        score >= 50 -> "一般"
+        else -> "风险"
+    }
+    val levelColor = when {
+        score >= 85 -> colors.ok
+        score >= 70 -> colors.warn
+        else -> colors.danger
+    }
+
+    SubPage(title = "安全中心", subtitle = "安全检查 · 权限状态 · 实时刷新", onBack = onBack) {
+        item(key = "score") {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "安全评分", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "$score",
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = levelColor
+                            )
+                            Text(
+                                text = " / 100",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    StatusPill(label = level, color = levelColor)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Caption(
+                    if (risks.isEmpty()) {
+                        "当前没有发现明显风险：准入、密码、记录与权限都在位。"
+                    } else {
+                        "发现 ${risks.size} 项可以加固的地方，逐条处理后评分会同步上升。"
+                    }
+                )
+            }
+        }
+
+        item(key = "checks") {
+            SectionCard {
+                SectionTitle(title = "检查项", subtitle = "按当前运行状态实时计算")
+                Spacer(modifier = Modifier.height(4.dp))
+                if (risks.isEmpty()) {
+                    SecurityCheckRow("全部通过", "准入、密码、DNS、访问记录与系统权限均正常", true)
+                } else {
+                    risks.forEach { (text, ok) -> SecurityCheckRow(text, if (ok) "正常" else "建议处理", ok) }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                HairlineDivider()
+                Spacer(modifier = Modifier.height(6.dp))
+                InfoRow("应用识别库", "${AppResolver.appCount} 个应用", true)
+                InfoRow("门户监听", if (view.running) "运行中" else "已停止", view.running)
+            }
+        }
+
+        item(key = "permissions") {
+            SectionCard {
+                SectionTitle(title = "权限实时状态", subtitle = "每 2 秒重新读取；通知与电池优化可点右侧去系统设置")
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingRow(
+                    icon = Icons.Filled.CheckCircle,
+                    iconTint = if (snapshot.notifications) colors.ok else colors.warn,
+                    title = "通知权限",
+                    subtitle = "新设备接入、审批结果通过通知提醒",
+                    value = if (snapshot.notifications) "已开启" else "去开启",
+                    onClick = { openNotificationSettings(context) }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                SettingRow(
+                    icon = Icons.Filled.Refresh,
+                    iconTint = if (snapshot.batteryUnrestricted) colors.ok else colors.warn,
+                    title = "电池优化",
+                    subtitle = "加入白名单后，后台轮询与门户不易被系统限速",
+                    value = if (snapshot.batteryUnrestricted) "未受限" else "去设置",
+                    onClick = { openBatterySettings(context) }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                SettingRow(
+                    icon = Icons.Filled.Lock,
+                    iconTint = if (view.shellReady) colors.ok else colors.danger,
+                    title = "准入权限",
+                    subtitle = view.shellStatus,
+                    value = if (view.shellReady) "就绪" else "去处理",
+                    onClick = onOpenActivation
+                )
+            }
+        }
+
+        item(key = "realtime") {
+            SectionCard {
+                SectionTitle(title = "实时设置", subtitle = "改动立即生效，不需要重启门户")
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "刷新间隔",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SegmentedPill(
+                    options = listOf("1 秒", "2 秒", "3 秒", "5 秒"),
+                    selectedIndex = when (view.sampleIntervalMs) {
+                        1000 -> 0
+                        3000 -> 2
+                        5000 -> 3
+                        else -> 1
+                    },
+                    onSelect = { index ->
+                        onSampleInterval(when (index) {
+                            0 -> 1000
+                            2 -> 3000
+                            3 -> 5000
+                            else -> 2000
+                        })
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Caption("间隔越短越及时，但读取 dumpsys 与 iptables 的耗电也更高；界面退到后台会自动降频。")
+                Spacer(modifier = Modifier.height(12.dp))
+                HairlineDivider()
+                Spacer(modifier = Modifier.height(4.dp))
+                SettingRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    iconTint = if (view.activityLog) colors.ok else colors.neutral,
+                    title = "访问记录",
+                    subtitle = "记录域名并推断应用，仅在设备详情展示",
+                    trailing = { Switch(checked = view.activityLog, onCheckedChange = onActivityLog) }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                SettingRow(
+                    icon = Icons.Filled.CheckCircle,
+                    iconTint = if (view.dnsHijack) colors.ok else colors.neutral,
+                    title = "DNS 引导",
+                    subtitle = "未认证设备解析到本机，稳定弹出认证页",
+                    trailing = { Switch(checked = view.dnsHijack, onCheckedChange = onDnsHijack) }
+                )
+            }
+        }
+
+        item(key = "harden") {
+            SectionCard {
+                SectionTitle(title = "一键加固", subtitle = "只调整本应用设置，不改系统网络")
+                Spacer(modifier = Modifier.height(10.dp))
+                Caption(
+                    when {
+                        view.authMode == AuthMode.OPEN -> "将关闭免认证并切回共享密码，避免任何人连上即可上网。"
+                        !view.activityLog -> "将重新开启访问记录，设备详情才能看到访问过什么。"
+                        else -> "会把刷新间隔调回 2 秒，并保持记录与 DNS 引导开启。"
+                    }
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                PrimaryAction(
+                    text = "一键加固",
+                    container = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        if (view.authMode == AuthMode.OPEN) onAuthMode(AuthMode.PASSWORD)
+                        if (!view.activityLog) onActivityLog(true)
+                        if (!view.dnsHijack) onDnsHijack(true)
+                        onSampleInterval(2000)
+                        Toast.makeText(context, "已应用安全加固", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Caption("通知与电池优化属于系统权限，需要点上面的「去开启 / 去设置」手动确认。")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityCheckRow(title: String, detail: String, ok: Boolean) {
+    val colors = statusColors()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val dot = if (ok) colors.ok else colors.warn
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dot)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 // ---------------- 维护 ----------------
 
 @Composable
@@ -1128,13 +1451,13 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.3.1 在 1.3 基础上继续更新")
+                SectionTitle(title = "本次更新", subtitle = "v1.3.2 在 1.3.1 基础上继续更新")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("访问记录收口：实时页不再展示「最近访问」，只有管理员在「权限」里点某台设备进入二级详情，才能看到该设备的访问记录")
-                UpdateLine("访问记录升级：每条记录增加应用名称与包名，按本地域名特征库推断，未命中标为「未识别应用」并保留原始域名")
-                UpdateLine("设置新增「导出数据」：把设备流量、在线状态与访问记录写成一份自带样式的 HTML，存到「下载/域启」，不需要存储权限")
-                UpdateLine("稳定性与安全：导出文本全部做 HTML 转义，避免访客可控的设备名 / 域名被当成标签执行；导出只在 IO 线程写文件")
-                UpdateLine("流畅度：实时页去掉每条访问都重组一次的卡片，详情页按访问版本号重组，列表与导出都不阻塞主线程")
+                UpdateLine("应用识别扩到 330 个：补齐日常社交、购物、影音、出行、金融、办公、教育与游戏应用，访问记录直接显示应用名与包名")
+                UpdateLine("门户支持 PC 端：宽屏改为两列表单与桌面留白，自动识别系统与浏览器，并通过 NetBIOS 名称查询显示真实电脑名（如 DESKTOP-XXXX）")
+                UpdateLine("新增安全中心：安全评分、逐项风险检查、通知 / 电池优化 / 准入权限实时状态，支持一键加固")
+                UpdateLine("实时设置：刷新间隔 1 / 2 / 3 / 5 秒即时生效，访问记录与 DNS 引导可在同一页开关，不用重启门户")
+                UpdateLine("稳定性与安全：电脑名查询异步执行并带 800 毫秒超时，失败只回退到系统描述，不阻塞门户响应；UA 只保留摘要")
             }
         }
 
@@ -1192,6 +1515,8 @@ private fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.3.2", "应用库扩到 330 个、门户 PC 版与电脑名识别、安全中心与实时刷新设置")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.1", "访问记录收口到设备详情、应用名与包名识别、HTML 数据导出、转义与线程加固")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3", "设备详情与访问记录、免认证模式、DNS 与门户自检升级、桌面小组件")

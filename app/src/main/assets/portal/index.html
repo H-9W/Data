@@ -119,6 +119,15 @@
   .lead { margin: 0 0 6px; font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
   .sub { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
   .field { margin-top: 20px; }
+  /* 桌面端：昵称与密码并排，减少纵向滚动 */
+  .fields { display: block; }
+  .pc-chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    margin-top: 14px; padding: 6px 12px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    font-size: 11.5px; font-weight: 600;
+  }
+  .pc-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
   .field-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 9px; }
   label { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: .2px; }
   .counter {
@@ -266,6 +275,25 @@
     .brand h1 { font-size: 18px; }
     .primary { font-size: 15px; }
   }
+  /* 桌面 / 平板横屏：门户按 PC 版式排版，宽屏下表单两列、留白加大 */
+  @media (min-width: 880px) {
+    body { padding: 44px 24px; align-items: center; }
+    .wrap { max-width: 820px; }
+    .card { padding: 36px 40px 32px; border-radius: 34px; }
+    .brand { margin-bottom: 24px; }
+    .brand h1 { font-size: 25px; letter-spacing: -.4px; }
+    .brand p { font-size: 13.5px; }
+    .mark { width: 54px; height: 54px; border-radius: 19px; font-size: 24px; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; column-gap: 22px; }
+    .fields .field { margin-top: 22px; }
+    .lead { font-size: 19px; }
+    .sub { font-size: 13.5px; }
+    input[type="text"], input[type="password"] { padding: 16px 18px; }
+    .primary { margin-top: 26px; padding: 17px 20px; }
+    .panel { padding: 18px 20px 16px; }
+    .panel li, .panel p { font-size: 12.5px; }
+    .info-row { font-size: 12.5px; line-height: 2.05; }
+  }
   @media (prefers-reduced-motion: reduce) {
     * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   }
@@ -298,7 +326,9 @@
     <section id="view-form" class="view hidden">
       <p class="lead" id="form-title">完成验证后即可上网</p>
       <p class="sub" id="form-desc">昵称可以随意填写，管理员会在设备列表中看到「昵称 · 设备型号」。</p>
+      <span class="pc-chip hidden" id="pc-chip">已识别为电脑端 · 已启用桌面布局</span>
 
+      <div class="fields">
       <div class="field">
         <div class="field-head">
           <label for="nickname">昵称</label>
@@ -329,6 +359,7 @@
             </svg>
           </button>
         </div>
+      </div>
       </div>
 
       <button class="primary" id="submit" type="button">
@@ -412,7 +443,9 @@
       <h3>连接信息</h3>
       <div class="info-row"><span>网关</span><span id="info-gateway">读取中…</span></div>
       <div class="info-row"><span>本机地址</span><span id="info-ip">读取中…</span></div>
-      <div class="info-row"><span>本机设备</span><span id="info-model">识别中…</span></div>
+      <div class="info-row"><span>电脑名称</span><span id="info-pcname">识别中…</span></div>
+      <div class="info-row"><span>系统 / 浏览器</span><span id="info-os">识别中…</span></div>
+      <div class="info-row"><span>设备识别</span><span id="info-model">识别中…</span></div>
       <div class="info-row"><span>DNS 引导</span><span id="info-dns">—</span></div>
       <div class="info-row"><span>门户版本</span><span id="info-version">—</span></div>
     </div>
@@ -423,7 +456,7 @@
 <script>
 (function () {
   var MODE = 'PASSWORD';
-  var VERSION = '1.3.1';
+  var VERSION = '1.3.2';
   var NAME_LIMIT = 20;
   var state = {
     busy: false,
@@ -432,7 +465,9 @@
     waitTimer: null,
     pollCount: 0,
     cooldown: 0,
-    cooldownTimer: null
+    cooldownTimer: null,
+    pcTries: 0,
+    pcTimer: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -540,9 +575,41 @@
     config = config || {};
     $('info-gateway').textContent = config.gateway || '—';
     $('info-ip').textContent = config.ip || '—';
-    $('info-model').textContent = config.model || '浏览器未上报';
+    var label = [config.os, config.browser].filter(function (v) { return v; }).join(' · ');
+    $('info-os').textContent = label || '浏览器未上报';
+    var pcName = config.pcName || '';
+    $('info-pcname').textContent = pcName || (config.isPc ? '正在识别电脑名…' : '非电脑设备');
+    $('info-model').textContent = config.model || (config.isPc ? label : '') || '浏览器未上报';
     $('info-dns').textContent = config.dns ? '已启用' : '未启用';
     $('info-version').textContent = 'v' + VERSION;
+    $('pc-chip').classList.toggle('hidden', !config.isPc);
+    // NetBIOS 名称查询是异步的：电脑端首次打开时补拉两次，避免一直显示「正在识别」
+    if (config.isPc && !pcName) retryPcName();
+  }
+
+  function retryPcName() {
+    if (state.pcTries >= 3) {
+      if ($('info-pcname').textContent === '正在识别电脑名…') {
+        $('info-pcname').textContent = '未获取（系统可能关闭了 NetBIOS）';
+      }
+      return;
+    }
+    if (state.pcTimer) return;
+    state.pcTries += 1;
+    state.pcTimer = setTimeout(function () {
+      state.pcTimer = null;
+      api('/api/config').then(function (config) {
+        var pcName = config.pcName || '';
+        if (!pcName) {
+          retryPcName();
+          return;
+        }
+        $('info-pcname').textContent = pcName;
+        $('info-os').textContent = [config.os, config.browser]
+          .filter(function (v) { return v; }).join(' · ') || '浏览器未上报';
+        $('info-model').textContent = config.model || pcName;
+      }).catch(function () { retryPcName(); });
+    }, 700 + state.pcTries * 500);
   }
 
   function showPending() {

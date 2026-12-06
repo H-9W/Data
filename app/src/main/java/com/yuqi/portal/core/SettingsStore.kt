@@ -63,6 +63,19 @@ class SettingsStore(context: Context) : SessionSettings {
             prefs.edit { putString(KEY_ACTIVATION, value.name) }
         }
 
+    /** 前台实时刷新间隔（毫秒），1.3.2：用户可在安全中心直接调整。 */
+    var sampleIntervalMs: Int
+        get() = prefs.getInt(KEY_SAMPLE_INTERVAL, DEFAULT_SAMPLE_INTERVAL_MS)
+            .coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS)
+        set(value) {
+            prefs.edit {
+                putInt(
+                    KEY_SAMPLE_INTERVAL,
+                    value.coerceIn(MIN_SAMPLE_INTERVAL_MS, MAX_SAMPLE_INTERVAL_MS)
+                )
+            }
+        }
+
     /** 多核并行度：1（关闭）~4，配合 Root 使用。 */
     var workerCount: Int
         get() = prefs.getInt(KEY_WORKERS, 1).coerceIn(1, RootShell.MAX_WORKERS)
@@ -150,8 +163,12 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_ACTIVATION = "activation_mode"
         private const val KEY_WORKERS = "worker_count"
         private const val KEY_ACTIVITY = "activity_log"
+        private const val KEY_SAMPLE_INTERVAL = "sample_interval_ms"
                 private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
+        const val DEFAULT_SAMPLE_INTERVAL_MS = 2000
+        const val MIN_SAMPLE_INTERVAL_MS = 1000
+        const val MAX_SAMPLE_INTERVAL_MS = 5000
         const val DEFAULT_PASSWORD = "12345678"
     }
 }

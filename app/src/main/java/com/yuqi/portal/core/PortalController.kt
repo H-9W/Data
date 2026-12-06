@@ -17,7 +17,10 @@ import com.yuqi.portal.session.AuthOutcome
 import com.yuqi.portal.session.DeviceSession
 import com.yuqi.portal.session.SessionManager
 import com.yuqi.portal.session.SessionStatus
+import com.yuqi.portal.util.ClientProfile
+import com.yuqi.portal.util.DeviceModelCatalog
 import com.yuqi.portal.util.Formatters
+import com.yuqi.portal.util.PcNameResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,8 +155,20 @@ class PortalController private constructor(context: Context) {
     private val appliedAllows = HashMap<String, String>()
     private val tickLock = Any()
 
-    /** 门户请求的 UA → 设备型号（如「23127PN0CC」），用于显示访客真实设备名称。 */
+    /** 门户请求的 UA → 设备型号（如「23127PN0CC」）或电脑描述（如「Windows 电脑 · Edge」）。 */
     private val userAgents = ConcurrentHashMap<String, String>()
+
+    /** 电脑端浏览器上报的系统与浏览器描述。 */
+    private val clientLabels = ConcurrentHashMap<String, String>()
+
+    /** 原始 UA，用于门户页展示系统 / 浏览器明细。 */
+    private val userAgentTexts = ConcurrentHashMap<String, String>()
+
+    /** NetBIOS 查到的真实计算机名（如 DESKTOP-8K2M3Q），查不到就留空。 */
+    private val pcNames = ConcurrentHashMap<String, String>()
+
+    /** 已经发起过 NetBIOS 查询的 IP，避免每次门户请求都发 UDP。 */
+    private val pcLookups = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var hotspotMissingSince = 0L
@@ -251,6 +266,7 @@ class PortalController private constructor(context: Context) {
 
         override fun configJson(remoteIp: String): String {
             val gw = hotspot?.gatewayIp ?: gateway
+            val profile = ClientProfile.parse(userAgentTexts[remoteIp])
             return JSONObject()
                 .put("mode", settings.authMode.name)
                 .put("gateway", gw)
@@ -258,7 +274,13 @@ class PortalController private constructor(context: Context) {
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("ip", remoteIp)
                 .put("dns", dnsServer?.isRunning == true)
-                .put("model", userAgents[remoteIp]?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }.orEmpty())
+                .put("model", userAgents[remoteIp]?.let { DeviceModelCatalog.display(it) }.orEmpty())
+                .put("clientLabel", clientLabels[remoteIp].orEmpty())
+                .put("os", profile.os)
+                .put("browser", profile.browser)
+                .put("category", profile.category)
+                .put("isPc", profile.isPc)
+                .put("pcName", pcNames[remoteIp].orEmpty())
                 .toString()
         }
 
@@ -300,13 +322,20 @@ class PortalController private constructor(context: Context) {
         override fun statusJson(remoteIp: String): String {
             val (status, name) = currentStatus(remoteIp)
             val session = sessionManager.all().firstOrNull { it.ip == remoteIp }
+            val profile = ClientProfile.parse(userAgentTexts[remoteIp])
             return JSONObject()
                 .put("status", status)
                 .put("name", name)
                 .put("ip", remoteIp)
                 .put("mode", settings.authMode.name)
                 .put("gateway", hotspot?.gatewayIp ?: gateway)
-                .put("model", userAgents[remoteIp]?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }.orEmpty())
+                .put("model", userAgents[remoteIp]?.let { DeviceModelCatalog.display(it) }.orEmpty())
+                .put("clientLabel", clientLabels[remoteIp].orEmpty())
+                .put("os", profile.os)
+                .put("browser", profile.browser)
+                .put("category", profile.category)
+                .put("isPc", profile.isPc)
+                .put("pcName", pcNames[remoteIp].orEmpty())
                 .put("since", session?.firstSeen ?: 0L)
                 .toString()
         }
@@ -326,10 +355,32 @@ class PortalController private constructor(context: Context) {
         }
 
         override fun onUserAgent(remoteIp: String, userAgent: String) {
+            userAgentTexts[remoteIp] = userAgent.take(512)
+            val profile = ClientProfile.parse(userAgent)
+            if (profile.isPc) {
+                val pcName = pcNames[remoteIp]
+                val model = if (pcName.isNullOrBlank()) profile.label else "$pcName · ${profile.os}"
+                val previous = userAgents.put(remoteIp, model)
+                clientLabels[remoteIp] = profile.label
+                if (previous != model) {
+                    log("识别电脑：$remoteIp → $model")
+                }
+                if (pcName.isNullOrBlank() && pcLookups.add(remoteIp)) {
+                    scope.launch {
+                        val found = PcNameResolver.lookup(remoteIp)
+                        if (found.isNullOrBlank()) return@launch
+                        pcNames[remoteIp] = found
+                        userAgents[remoteIp] = "$found · ${profile.os}"
+                        log("识别电脑名称：$remoteIp → $found")
+                    }
+                }
+                return
+            }
             val model = parseDeviceModel(userAgent) ?: return
+            clientLabels[remoteIp] = profile.label
             val previous = userAgents.put(remoteIp, model)
             if (previous != model) {
-                log("识别设备型号：$remoteIp → ${com.yuqi.portal.util.DeviceModelCatalog.display(model)}")
+                log("识别设备型号：$remoteIp → ${DeviceModelCatalog.display(model)}")
             }
         }
     }
@@ -340,6 +391,7 @@ class PortalController private constructor(context: Context) {
             if (initialized) return
             initialized = true
         }
+        _uiState.update { it.copy(sampleIntervalMs = settings.sampleIntervalMs) }
         scope.launch {
             // 在 IO 线程加载 9000+ 条机型名称，避免主线程解析 JSON 造成启动卡顿
             runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
@@ -859,6 +911,14 @@ class PortalController private constructor(context: Context) {
         setMessage("访问记录已清空")
     }
 
+    /** 实时刷新间隔：1s / 2s / 3s / 5s，立即作用于下一次采样。 */
+    fun setSampleInterval(ms: Int) {
+        settings.sampleIntervalMs = ms
+        val applied = settings.sampleIntervalMs
+        _uiState.update { it.copy(sampleIntervalMs = applied) }
+        log("实时刷新间隔：${applied / 1000} 秒")
+    }
+
     private fun upstreamDns(): List<String> {
         val out = ArrayList<String>(4)
         runCatching {
@@ -1155,8 +1215,7 @@ class PortalController private constructor(context: Context) {
                 // 避免应用在后台仍按 2 秒一次拉起 su 读 dumpsys。
                 val busy = running || _uiState.value.onlineCount > 0
                 val interval = when {
-                    uiVisible && busy -> BUSY_INTERVAL_MS
-                    uiVisible -> IDLE_INTERVAL_MS
+                    uiVisible -> settings.sampleIntervalMs.toLong()
                     busy -> BACKGROUND_BUSY_INTERVAL_MS
                     else -> BACKGROUND_IDLE_INTERVAL_MS
                 }

@@ -66,6 +66,8 @@ data class UiState(
     val portalProbeMs: Int = 0,
     val dnsProbeOk: Boolean = false,
     val dnsProbeMs: Int = 0,
+    /** 前台实时刷新间隔（毫秒），1.3.2 起可在安全中心调整。 */
+    val sampleIntervalMs: Int = 2000,
     val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
@@ -151,6 +153,7 @@ data class SettingsView(
     val firewallInstalled: Boolean = false,
     val redirectMode: String = "none",
     val detectionSource: String = "",
+    val sampleIntervalMs: Int = 2000,
     val logCount: Int = 0
 )
 
@@ -179,6 +182,7 @@ fun UiState.toSettingsView(): SettingsView = SettingsView(
     firewallInstalled = firewallInstalled,
     redirectMode = redirectMode,
     detectionSource = detectionSource,
+    sampleIntervalMs = sampleIntervalMs,
     logCount = logs.size
 )
 
