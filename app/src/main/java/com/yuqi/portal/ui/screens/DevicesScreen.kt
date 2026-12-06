@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -266,6 +267,7 @@ fun DevicesScreen(
                         device = device,
                         nowMinute = nowMinute,
                         passwordMode = passwordMode,
+                        isSelf = device.ip.isNotBlank() && device.ip in state.selfIps,
                         onApprove = controller::approve,
                         onReject = controller::reject,
                         onDisconnect = controller::disconnect,
@@ -340,6 +342,7 @@ private fun DeviceCard(
     device: DeviceSnapshot,
     nowMinute: Long,
     passwordMode: Boolean,
+    isSelf: Boolean,
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onDisconnect: (String) -> Unit,
@@ -371,7 +374,9 @@ private fun DeviceCard(
         device.firstSeen > 0 -> "首次发现 ${Formatters.dateTime(device.firstSeen)}"
         else -> "接入时间未知"
     }
-    val displayTitle = if (device.model.isNotBlank() && device.model != device.name) {
+    val displayTitle = if (isSelf) {
+        "本设备 · " + device.name.ifBlank { device.ip }
+    } else if (device.model.isNotBlank() && device.model != device.name) {
         "${device.name} · ${device.model}"
     } else {
         device.name.ifBlank { "未知设备" }
@@ -427,6 +432,10 @@ private fun DeviceCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
+                if (isSelf) {
+                    StatusPill(label = "本机", color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 StatusPill(label = statusLabel, color = statusColor)
             }
 
@@ -652,6 +661,7 @@ private fun DeviceDetailPage(
     }
 
     val state by controller.uiState.collectAsStateWithLifecycle()
+    val isSelf = device.ip.isNotBlank() && device.ip in state.selfIps
     val entries = remember(device.mac, device.ip, state.activityVersion, state.activityLog) {
         controller.activityFor(device)
     }
@@ -688,7 +698,7 @@ private fun DeviceDetailPage(
                 Spacer(modifier = Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = device.name.ifBlank { device.ip },
+                        text = if (isSelf) "本设备 · " + device.name.ifBlank { device.ip } else device.name.ifBlank { device.ip },
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -698,6 +708,10 @@ private fun DeviceDetailPage(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (isSelf) {
+                    StatusPill(label = "本机", color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
                 StatusPill(
                     label = when {
@@ -713,6 +727,34 @@ private fun DeviceDetailPage(
                         else -> colors.warn
                     }
                 )
+            }
+        }
+
+        if (isSelf) {
+            item(key = "self-tip") {
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "这是本机（本设备）",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "本机既开启了热点，又连上了这个热点，所以它也出现在访客列表里；" +
+                                    "它的流量会同时计入本机统计，请勿当作陌生设备断开。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -776,6 +818,12 @@ private fun DeviceDetailPage(
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "应用与包名按域名推断；多个应用共用的 CDN 域名会显示为对应平台服务（如腾讯 / 字节跳动），不会硬指成某一个应用。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 if (entries.isEmpty()) {
                     Text(
                         text = if (state.activityLog) {

@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -126,7 +128,9 @@ class PortalController private constructor(context: Context) {
     private val settings = SettingsStore(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _uiState = MutableStateFlow(UiState())
+    private val _uiState = MutableStateFlow(
+        UiState(lastExportRef = settings.lastExportRef, sampleIntervalMs = settings.sampleIntervalMs)
+    )
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
     /**
@@ -1164,6 +1168,26 @@ class PortalController private constructor(context: Context) {
         _uiState.update { it.copy(logs = emptyList()) }
     }
 
+    /** 1.3.3：导出成功后记住文件引用，导出页可再次预览。 */
+    fun rememberExport(ref: String?) {
+        settings.lastExportRef = ref
+        _uiState.update { it.copy(lastExportRef = ref) }
+    }
+
+    /** 1.3.3：清除本次统计（流量 + 访问记录），保留授权与设置，便于下一轮重新导出。 */
+    fun clearReportData() {
+        activity.clear()
+        resetTrafficStats()
+        _uiState.update {
+            it.copy(
+                activityTotal = 0,
+                recentVisits = emptyList(),
+                activityVersion = System.currentTimeMillis()
+            )
+        }
+        setMessage("已清除本次数据")
+    }
+
     fun updateOverrides(iface: String?, gateway: String?) {
         settings.overrideIface = iface
         settings.overrideGateway = gateway
@@ -1404,6 +1428,8 @@ class PortalController private constructor(context: Context) {
                 activityTotal = activity.totalVisits,
                 recentVisits = activity.recent(8),
                 activityVersion = activity.totalVisits.toLong(),
+                selfIps = localIpv4s(),
+                lastExportRef = settings.lastExportRef,
                 lastSampleAt = now,
                 devices = devices.values.toList(),
                 onlineCount = devices.values.count { device -> device.online },
@@ -1657,6 +1683,27 @@ class PortalController private constructor(context: Context) {
             .put("message", outcome.message)
             .toString()
     }
+
+    /**
+     * 本机所有站点内 IPv4（1.3.3）。
+     *
+     * 场景：本机既开了热点、又作为客户端连上同一个热点时，它自己也会出现在设备列表里，
+     * 用这些地址就能在界面上明确标成「本机 / 本设备」，避免和访客混淆。
+     */
+    private fun localIpv4s(): List<String> = runCatching {
+        val result = ArrayList<String>(4)
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
+        for (iface in interfaces) {
+            if (!iface.isUp || iface.isLoopback) continue
+            for (address in iface.inetAddresses) {
+                val ip = address as? Inet4Address ?: continue
+                if (!ip.isSiteLocalAddress) continue
+                val text = ip.hostAddress ?: continue
+                if (text.isNotBlank() && text !in result) result.add(text)
+            }
+        }
+        result
+    }.getOrDefault(emptyList())
 
     private fun appendHistory(previous: List<Long>, value: Long): List<Long> {
         val list = if (previous.isEmpty()) {

@@ -26,13 +26,14 @@ object AppResolver {
 
     private val RULES = listOf(
         // ---------- 腾讯系 ----------
-        Rule("微信", "com.tencent.mm", listOf("weixin.qq.com", "wx.qq.com", "wechat.com", "servicewechat.com", "tenpay.com")),
-        Rule("QQ", "com.tencent.mobileqq", listOf("im.qq.com", "qq.com")),
+        Rule("微信", "com.tencent.mm", listOf("weixin.qq.com", "wx.qq.com", "wechat.com", "servicewechat.com", "tenpay.com", "mmbiz.qpic.cn")),
+        Rule("QQ", "com.tencent.mobileqq", listOf("im.qq.com")),
         Rule("QQ 空间", "com.tencent.qzone", listOf("qzone.qq.com")),
         Rule("QQ 邮箱", "com.tencent.androidqqmail", listOf("mail.qq.com", "exmail.qq.com")),
         Rule("企业微信", "com.tencent.wework", listOf("work.weixin.qq.com", "wework.cn")),
         Rule("腾讯会议", "com.tencent.wemeet.app", listOf("wemeet.qq.com", "meeting.tencent.com")),
-        Rule("腾讯视频", "com.tencent.qqlive", listOf("v.qq.com", "qqlive.com", "gtimg.cn")),
+        Rule("腾讯视频", "com.tencent.qqlive", listOf("v.qq.com", "qqlive.com")),
+        Rule("腾讯服务", "com.tencent", listOf("qq.com", "gtimg.cn", "tencent.com", "qpic.cn")),
         Rule("QQ 音乐", "com.tencent.qqmusic", listOf("y.qq.com", "qqmusic.com")),
         Rule("腾讯新闻", "com.tencent.news", listOf("news.qq.com")),
         Rule("腾讯体育", "com.tencent.sports", listOf("sports.qq.com")),
@@ -45,7 +46,7 @@ object AppResolver {
         Rule("微信读书", "com.tencent.weread", listOf("weread.qq.com")),
         Rule("QQ 阅读", "com.tencent.reading", listOf("book.qq.com")),
         Rule("腾讯动漫", "com.tencent.qqcomic", listOf("ac.qq.com")),
-        Rule("王者荣耀", "com.tencent.tmgy", listOf("pvp.qq.com")),
+        Rule("王者荣耀", "com.tencent.tmgp.sgame", listOf("pvp.qq.com", "sgame.qq.com")),
         Rule("和平精英", "com.tencent.tmgp.pubgmhd", listOf("pubgmobile.com", "pubg.com")),
         Rule("英雄联盟手游", "com.tencent.lolm", listOf("lolm.qq.com")),
         Rule("金铲铲之战", "com.tencent.jkchess", listOf("jkchess.qq.com")),
@@ -54,7 +55,9 @@ object AppResolver {
         Rule("使命召唤手游", "com.tencent.tmgp.cod", listOf("codm.qq.com")),
 
         // ---------- 阿里系 ----------
-        Rule("淘宝", "com.taobao.taobao", listOf("taobao.com", "tbcdn.cn", "alicdn.com")),
+        Rule("淘宝", "com.taobao.taobao", listOf("taobao.com")),
+        Rule("天猫", "com.tmall.wireless", listOf("tmall.com")),
+        Rule("阿里巴巴服务", "com.alibaba", listOf("alicdn.com", "tbcdn.cn", "alibaba.com")),
         Rule("天猫", "com.tmall.wireless", listOf("tmall.com", "tmall.hk")),
         Rule("支付宝", "com.eg.android.AlipayGphone", listOf("alipay.com", "alipayobjects.com", "alipay.cn")),
         Rule("钉钉", "com.alibaba.android.rimet", listOf("dingtalk.com", "dingtalkapps.com")),
@@ -79,9 +82,10 @@ object AppResolver {
         Rule("通义", "com.aliyun.tongyi", listOf("tongyi.aliyun.com")),
 
         // ---------- 字节跳动 ----------
-        Rule("抖音", "com.ss.android.ugc.aweme", listOf("douyin.com", "douyinpic.com", "douyinvod.com", "aweme.snssdk.com")),
+        Rule("抖音", "com.ss.android.ugc.aweme", listOf("douyin.com", "douyinpic.com", "douyinvod.com", "aweme.snssdk.com", "iesdouyin.com")),
         Rule("抖音极速版", "com.ss.android.ugc.aweme.lite", listOf("douyinlite.com")),
-        Rule("今日头条", "com.ss.android.article.news", listOf("toutiao.com", "toutiaoimg.com", "snssdk.com")),
+        Rule("今日头条", "com.ss.android.article.news", listOf("toutiao.com", "toutiaoimg.com")),
+        Rule("字节跳动服务", "com.bytedance", listOf("snssdk.com", "bytedance.com", "byteimg.com")),
         Rule("西瓜视频", "com.ss.android.article.video", listOf("ixigua.com")),
         Rule("懂车帝", "com.ss.android.auto", listOf("dongchedi.com")),
         Rule("飞书", "com.ss.android.lark", listOf("feishu.cn", "larksuite.com")),
@@ -216,7 +220,8 @@ object AppResolver {
         Rule("Brave", "com.brave.browser", listOf("brave.com")),
 
         // ---------- 影音 / 阅读 ----------
-        Rule("网易云音乐", "com.netease.cloudmusic", listOf("music.163.com", "126.net", "163.com")),
+        Rule("网易云音乐", "com.netease.cloudmusic", listOf("music.163.com")),
+        Rule("网易服务", "com.netease", listOf("163.com", "126.net")),
         Rule("网易邮箱", "com.netease.mail", listOf("mail.163.com", "mail.126.com")),
         Rule("网易新闻", "com.netease.newsreader.activity", listOf("news.163.com")),
         Rule("网易严选", "com.netease.yanxuan", listOf("you.163.com")),
@@ -238,7 +243,8 @@ object AppResolver {
         Rule("晋江文学城", "com.jjwxc", listOf("jjwxc.net")),
 
         // ---------- 社交 / 社区 / 资讯 ----------
-        Rule("微博", "com.sina.weibo", listOf("weibo.com", "weibo.cn", "sinaimg.cn", "sina.com.cn")),
+        Rule("微博", "com.sina.weibo", listOf("weibo.com", "weibo.cn")),
+        Rule("新浪服务", "com.sina", listOf("sina.com.cn", "sinaimg.cn")),
         Rule("新浪新闻", "com.sina.news", listOf("sina.cn")),
         Rule("新浪邮箱", "com.sina.mail", listOf("mail.sina.com.cn")),
         Rule("小红书", "com.xingin.xhs", listOf("xiaohongshu.com", "xhslink.com", "xhs.cn")),

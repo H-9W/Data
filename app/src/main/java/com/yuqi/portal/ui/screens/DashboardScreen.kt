@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
@@ -113,6 +114,10 @@ fun DashboardScreen(
 
         item(key = "hero") { HeroCard(state = state) }
 
+        state.selfDevice?.let { self ->
+            item(key = "self-tip") { SelfDeviceCard(ip = self.ip) }
+        }
+
         item(key = "chart") { TrafficCard(state = state, active = active) }
 
 
@@ -143,6 +148,48 @@ fun DashboardScreen(
         }
 
         item(key = "address") { PortalAddressCard(url = state.portalUrl) }
+    }
+}
+
+/**
+ * 本机连接自己热点的提示（1.3.3）。
+ *
+ * 这种拓扑下本机既是 AP 又是客户端，设备列表里会多出一台“自己”。这里明确告诉用户
+ * 哪一台是本机，并说明它的流量会重复计入统计，避免误当成陌生设备处理。
+ */
+@Composable
+private fun SelfDeviceCard(ip: String) {
+    SectionCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "本机也连接了这个热点",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "设备列表里的 $ip 就是本设备；它的上下行会同时计入热点统计，请不要当作访客断开。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            StatusPill(label = "本设备", color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 

@@ -68,10 +68,17 @@ data class UiState(
     val dnsProbeMs: Int = 0,
     /** 前台实时刷新间隔（毫秒），1.3.2 起可在安全中心调整。 */
     val sampleIntervalMs: Int = 2000,
+    /** 本机当前所有站点内 IPv4（1.3.3 新增）：用于在设备列表里标出「本机 / 本设备」。 */
+    val selfIps: List<String> = emptyList(),
+    /** 上一次导出 HTML 的引用（content:// 或文件绝对路径），1.3.3 起用于应用内预览。 */
+    val lastExportRef: String? = null,
     val lastSampleAt: Long = 0L
 ) {
     val portalUrl: String get() = hotspot?.let { "http://${it.gatewayIp}:$port/portal" } ?: ""
     val deviceCount: Int get() = devices.size
+
+    /** 设备列表里属于本机的那一台（本机既开热点、又连自己的热点时会出现）。 */
+    val selfDevice: DeviceSnapshot? get() = devices.firstOrNull { it.ip.isNotBlank() && it.ip in selfIps }
 
     /** 只有 root 模式可以改 iptables。 */
     val firewallCapable: Boolean get() = activationMode == ActivationMode.ROOT && rootGranted

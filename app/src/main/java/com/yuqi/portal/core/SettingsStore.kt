@@ -76,6 +76,15 @@ class SettingsStore(context: Context) : SessionSettings {
             }
         }
 
+    /** 上一次导出 HTML 的引用（content:// 或绝对路径），1.3.3：导出页可再次预览。 */
+    var lastExportRef: String?
+        get() = prefs.getString(KEY_LAST_EXPORT, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) remove(KEY_LAST_EXPORT) else putString(KEY_LAST_EXPORT, value)
+            }
+        }
+
     /** 多核并行度：1（关闭）~4，配合 Root 使用。 */
     var workerCount: Int
         get() = prefs.getInt(KEY_WORKERS, 1).coerceIn(1, RootShell.MAX_WORKERS)
@@ -164,6 +173,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_WORKERS = "worker_count"
         private const val KEY_ACTIVITY = "activity_log"
         private const val KEY_SAMPLE_INTERVAL = "sample_interval_ms"
+        private const val KEY_LAST_EXPORT = "last_export_ref"
                 private const val SEP = "\u0001"
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_SAMPLE_INTERVAL_MS = 2000

@@ -17,8 +17,8 @@ android {
         applicationId = "com.yuqi.portal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.3.2"
+        versionCode = 25
+        versionName = "1.3.3"
     }
 
     buildTypes {

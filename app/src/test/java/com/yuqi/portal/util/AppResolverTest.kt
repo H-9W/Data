@@ -56,6 +56,28 @@ class AppResolverTest {
     }
 
     @Test
+    fun sharedCdnDomainsFallBackToPlatformService() {
+        // 这些域名由同平台的多个 App 共用，不能再硬指某一个应用
+        assertEquals("字节跳动服务", AppResolver.resolve("snssdk.com")?.name)
+        assertEquals("腾讯服务", AppResolver.resolve("qq.com")?.name)
+        assertEquals("网易服务", AppResolver.resolve("163.com")?.name)
+        assertEquals("新浪服务", AppResolver.resolve("sinaimg.cn")?.name)
+        assertEquals("阿里巴巴服务", AppResolver.resolve("alicdn.com")?.name)
+        // 专属子域名仍然精确命中
+        assertEquals("微信", AppResolver.resolve("mmbiz.qpic.cn")?.name)
+        assertEquals("今日头条", AppResolver.resolve("toutiao.com")?.name)
+        assertEquals("网易云音乐", AppResolver.resolve("music.163.com")?.name)
+        assertEquals("微博", AppResolver.resolve("weibo.com")?.name)
+    }
+
+    @Test
+    fun honorOfKingsPackageIsCorrect() {
+        val hit = AppResolver.resolve("pvp.qq.com")
+        assertEquals("王者荣耀", hit?.name)
+        assertEquals("com.tencent.tmgp.sgame", hit?.packageName)
+    }
+
+    @Test
     fun pcBrowsersAreRecognizedAsPcClients() {
         val edge = ClientProfile.parse(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +

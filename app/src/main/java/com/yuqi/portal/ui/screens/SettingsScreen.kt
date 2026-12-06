@@ -2,8 +2,10 @@ package com.yuqi.portal.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -84,6 +86,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,11 +114,12 @@ import com.yuqi.portal.ui.theme.tabNum
 import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.DataExport
 import kotlinx.coroutines.delay
+import java.io.File
 
 private const val GITHUB_URL = "https://github.com/H-9W/Data"
 private const val GITHUB_REPO = "H-9W/Data"
 
-private enum class SettingsRoute { HOME, ACTIVATION, AUTH, SECURITY, NETWORK, MAINTENANCE, LOGS, EXPORT, ABOUT }
+private enum class SettingsRoute { HOME, ACTIVATION, AUTH, SECURITY, NETWORK, MAINTENANCE, LOGS, EXPORT, EXPORT_PREVIEW, ABOUT }
 
 private enum class LogFilter(val label: String) {
     ALL("全部"), WARN("异常"), NORMAL("常规")
@@ -143,6 +147,7 @@ private fun openShizuku(context: android.content.Context) {
 fun SettingsScreen(controller: PortalController) {
     val view by controller.settingsView.collectAsStateWithLifecycle()
     var route by rememberSaveable { mutableStateOf(SettingsRoute.HOME) }
+    var previewHtml by remember { mutableStateOf<String?>(null) }
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
     // 连点不同入口时只走最后一段动画：取消上一次还在跑的翻页，避免动画排队、页面来回晃
@@ -168,7 +173,9 @@ fun SettingsScreen(controller: PortalController) {
         }
     }
 
-    BackHandler(enabled = pagerState.currentPage > 0) { go(SettingsRoute.HOME) }
+    BackHandler(enabled = pagerState.currentPage > 0) {
+        go(if (route == SettingsRoute.EXPORT_PREVIEW) SettingsRoute.EXPORT else SettingsRoute.HOME)
+    }
 
     HorizontalPager(
         state = pagerState,
@@ -232,7 +239,19 @@ fun SettingsScreen(controller: PortalController) {
 
                     SettingsRoute.LOGS -> LogsPage(controller = controller, onBack = { go(SettingsRoute.HOME) })
 
-                    SettingsRoute.EXPORT -> ExportPage(controller = controller, onBack = { go(SettingsRoute.HOME) })
+                    SettingsRoute.EXPORT -> ExportPage(
+                        controller = controller,
+                        onPreview = {
+                            previewHtml = it
+                            go(SettingsRoute.EXPORT_PREVIEW)
+                        },
+                        onBack = { go(SettingsRoute.HOME) }
+                    )
+
+                    SettingsRoute.EXPORT_PREVIEW -> HtmlPreviewPage(
+                        html = previewHtml.orEmpty(),
+                        onBack = { go(SettingsRoute.EXPORT) }
+                    )
 
                     SettingsRoute.ABOUT -> AboutPage(onBack = { go(SettingsRoute.HOME) })
                 }
@@ -1328,13 +1347,44 @@ private fun isWarnLine(line: String): Boolean {
  * 写入「下载/域启」，不申请存储权限（Android 10+ 走 MediaStore）。
  */
 @Composable
-private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
+private fun ExportPage(
+    controller: PortalController,
+    onPreview: (String) -> Unit,
+    onBack: () -> Unit
+) {
     val state by controller.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<DataExport.Result?>(null) }
+    var lastHtml by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember { mutableStateOf(false) }
     val colors = statusColors()
+
+    fun previewRef(ref: String) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val html = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (ref.startsWith("content://")) {
+                        context.contentResolver.openInputStream(Uri.parse(ref))
+                            ?.bufferedReader()
+                            ?.use { it.readText() }
+                    } else {
+                        val file = File(ref)
+                        if (file.isFile) file.readText() else null
+                    }
+                }.getOrNull()
+            }
+            busy = false
+            if (html.isNullOrBlank()) {
+                Toast.makeText(context, "报告文件已不存在，请重新导出", Toast.LENGTH_SHORT).show()
+            } else {
+                onPreview(html)
+            }
+        }
+    }
 
     SubPage(title = "导出数据", subtitle = "设备流量与访问记录 · HTML 报告", onBack = onBack) {
         item(key = "intro") {
@@ -1371,6 +1421,10 @@ private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
                             val saved = withContext(Dispatchers.IO) { DataExport.save(context, html) }
                             result = saved
                             busy = false
+                            if (saved.ok) {
+                                lastHtml = html
+                                controller.rememberExport(saved.uri?.toString() ?: saved.filePath)
+                            }
                             Toast.makeText(
                                 context,
                                 if (saved.ok) "已导出到 ${saved.location}" else "导出失败：${saved.location}",
@@ -1387,7 +1441,7 @@ private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
                 SectionCard {
                     SectionTitle(
                         title = if (saved.ok) "导出完成" else "导出失败",
-                        subtitle = if (saved.ok) "可在文件管理器的「下载/域启」里找到" else "请检查存储空间后重试"
+                        subtitle = if (saved.ok) "可以直接在应用内预览，不必去文件管理器查找" else "请检查存储空间后重试"
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -1395,7 +1449,64 @@ private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = if (saved.ok) colors.ok else colors.danger
                     )
+                    if (saved.ok) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        PrimaryAction(
+                            text = "查看 HTML 报告",
+                            enabled = !busy,
+                            icon = Icons.Filled.Info,
+                            onClick = {
+                                val html = lastHtml
+                                if (html != null) {
+                                    onPreview(html)
+                                } else {
+                                    previewRef(saved.uri?.toString() ?: saved.filePath.orEmpty())
+                                }
+                            }
+                        )
+                    }
                 }
+            }
+        }
+
+        state.lastExportRef?.let { ref ->
+            item(key = "last") {
+                SectionCard {
+                    SectionTitle(title = "上次导出的报告", subtitle = "保留在本机，可直接预览")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = ref,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrimaryAction(
+                        text = "查看上次报告",
+                        enabled = !busy,
+                        icon = Icons.Filled.Info,
+                        onClick = { previewRef(ref) }
+                    )
+                }
+            }
+        }
+
+        item(key = "clear") {
+            SectionCard {
+                SectionTitle(title = "清除本次数据", subtitle = "清空后从下一次采样重新累计")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "会清空当前设备列表、上下行流量与访问记录，保留已导出的 HTML 文件、" +
+                        "设备授权和全部设置。适合「这一轮统计完、下一轮重新开始」的场景。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                SoftButton(
+                    text = "清除本次数据",
+                    color = colors.danger,
+                    onClick = { if (!busy) confirmClear = true }
+                )
             }
         }
 
@@ -1404,10 +1515,102 @@ private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
                 SectionTitle(title = "说明", subtitle = "关于隐私与准确性")
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "应用名按域名特征库推断，可能与实际应用不完全一致；记录只包含域名解析，" +
-                        "看不到网页内容、HTTPS 路径或账号信息。访问记录关闭期间不会产生新数据，已有记录仍可导出。",
+                    text = "应用名与包名按域名特征库推断：能确定归属的显示具体应用，" +
+                        "共用 CDN（如 qq.com、snssdk.com、alicdn.com）会显示为对应平台服务，避免误标成某一个应用。" +
+                        "记录只包含域名解析，看不到网页内容、HTTPS 路径或账号信息。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清除本次数据？") },
+            text = {
+                Text("当前的设备列表、流量统计与访问记录都会被清空；已导出的 HTML 文件与设备授权不受影响。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    result = null
+                    lastHtml = null
+                    controller.clearReportData()
+                    Toast.makeText(context, "已清除本次数据，下一轮统计重新开始", Toast.LENGTH_SHORT).show()
+                }) { Text("清除", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/**
+ * HTML 报告预览（1.3.3 三级页）。
+ *
+ * 用 WebView 直接渲染导出内容，只读、禁用 JS，避免报告里的访客可控字符串执行脚本。
+ */
+@Composable
+private fun HtmlPreviewPage(html: String, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "报告预览", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "只读 · 数据来自本机导出文件",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            if (html.isBlank()) {
+                Text(
+                    text = "报告内容为空，请返回后重新导出",
+                    modifier = Modifier.align(Alignment.Center),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = false
+                            settings.domStorageEnabled = false
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                        }
+                    },
+                    onRelease = { web -> web.destroy() }
                 )
             }
         }
@@ -1451,13 +1654,13 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.3.2 在 1.3.1 基础上继续更新")
+                SectionTitle(title = "本次更新", subtitle = "v1.3.3 在 1.3.2 基础上继续更新")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("应用识别扩到 330 个：补齐日常社交、购物、影音、出行、金融、办公、教育与游戏应用，访问记录直接显示应用名与包名")
-                UpdateLine("门户支持 PC 端：宽屏改为两列表单与桌面留白，自动识别系统与浏览器，并通过 NetBIOS 名称查询显示真实电脑名（如 DESKTOP-XXXX）")
-                UpdateLine("新增安全中心：安全评分、逐项风险检查、通知 / 电池优化 / 准入权限实时状态，支持一键加固")
-                UpdateLine("实时设置：刷新间隔 1 / 2 / 3 / 5 秒即时生效，访问记录与 DNS 引导可在同一页开关，不用重启门户")
-                UpdateLine("稳定性与安全：电脑名查询异步执行并带 800 毫秒超时，失败只回退到系统描述，不阻塞门户响应；UA 只保留摘要")
+                UpdateLine("识别更准：修正王者荣耀包名，微信 / 抖音 / QQ 等补全专属域名；共用 CDN 域名改标为平台服务，不再把抖音认成今日头条、把微信认成 QQ")
+                UpdateLine("本机提示：本机既开热点又连自己热点时，实时页与设备列表会明确标出「本设备 / 本机」，并说明流量会重复计入")
+                UpdateLine("导出增强：新增「清除本次数据」，清空后从下一轮重新统计；导出成功可直接在应用内预览 HTML")
+                UpdateLine("报告预览：导出页新增「查看上次报告」与三级预览页，WebView 只读渲染，不用再去文件管理器找文件")
+                UpdateLine("稳定性：导出文件引用持久化，重启应用后仍能查看最近一次报告")
             }
         }
 
@@ -1515,6 +1718,8 @@ private fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.3.3", "应用与包名识别修正、本机热点标识、导出页清除数据与 HTML 应用内预览")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.2", "应用库扩到 330 个、门户 PC 版与电脑名识别、安全中心与实时刷新设置")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.1", "访问记录收口到设备详情、应用名与包名识别、HTML 数据导出、转义与线程加固")

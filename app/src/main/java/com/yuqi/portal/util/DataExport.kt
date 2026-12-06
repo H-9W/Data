@@ -28,7 +28,13 @@ import java.util.Locale
  */
 object DataExport {
 
-    data class Result(val ok: Boolean, val location: String, val uri: Uri? = null)
+    /** uri 用于 Android 10+ 的 MediaStore 引用；filePath 用于更低版本的私有目录文件，1.3.3 预览用。 */
+    data class Result(
+        val ok: Boolean,
+        val location: String,
+        val uri: Uri? = null,
+        val filePath: String? = null
+    )
 
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
     private val humanTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
@@ -197,7 +203,7 @@ object DataExport {
                 val dir = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
                 val file = File(dir, name)
                 file.writeText(html, Charsets.UTF_8)
-                Result(true, file.absolutePath)
+                Result(true, file.absolutePath, filePath = file.absolutePath)
             }
         }.getOrElse { error ->
             Result(false, error.message ?: "导出失败")
