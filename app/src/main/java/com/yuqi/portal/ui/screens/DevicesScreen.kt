@@ -85,6 +85,7 @@ import com.yuqi.portal.ui.components.chartColors
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.tabNum
+import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.Formatters
 
 private enum class DeviceFilter(val label: String) {
@@ -654,6 +655,9 @@ private fun DeviceDetailPage(
     val entries = remember(device.mac, device.ip, state.activityVersion, state.activityLog) {
         controller.activityFor(device)
     }
+    val appCount = remember(entries) {
+        entries.map { AppResolver.resolve(it.host)?.name ?: "未识别应用" }.distinct().size
+    }
     val (downColor, upColor) = chartColors()
     val onlineMinutes = if (device.online && device.onlineSince > 0) {
         ((nowMinute * 60_000L) - device.onlineSince).coerceAtLeast(0L) / 60_000L
@@ -760,7 +764,7 @@ private fun DeviceDetailPage(
                         SectionTitle(
                             title = "访问记录",
                             subtitle = if (state.activityLog) {
-                                "共 ${entries.size} 个域名 · 来自 DNS 解析"
+                                "共 ${entries.size} 个域名 · ${appCount} 个应用 · 来自 DNS 解析"
                             } else {
                                 "访问记录已在设置里关闭"
                             }
@@ -786,30 +790,41 @@ private fun DeviceDetailPage(
                 } else {
                     entries.take(40).forEachIndexed { index, entry ->
                         if (index > 0) HairlineDivider()
+                        val app = remember(entry.host) { AppResolver.resolve(entry.host) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 7.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = app?.name ?: "未识别应用",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    if (app != null) {
+                                        StatusPill(label = "推断", color = colors.warn)
+                                    }
+                                }
                                 Text(
                                     text = entry.host,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "最近 ${Formatters.time(entry.lastAt)} · 首次 ${Formatters.time(entry.firstAt)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "${app?.packageName ?: "—"} · 最近 ${Formatters.time(entry.lastAt)} · ${entry.count} 次",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = "${entry.count} 次",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                     if (entries.size > 40) {

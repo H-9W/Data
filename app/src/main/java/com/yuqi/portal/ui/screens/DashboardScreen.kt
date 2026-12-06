@@ -115,7 +115,6 @@ fun DashboardScreen(
 
         item(key = "chart") { TrafficCard(state = state, active = active) }
 
-        item(key = "visits") { RecentVisitsCard(state = state) }
 
         item(key = "check") {
             SelfCheckCard(
@@ -300,71 +299,6 @@ private fun HeroBanner(text: String, color: Color) {
                 style = MaterialTheme.typography.labelMedium,
                 color = color.copy(alpha = 0.92f)
             )
-        }
-    }
-}
-
-/** 最近访问卡（1.3 新增）：谁在什么时候解析了哪个域名，点开设备详情可看全量。 */
-@Composable
-private fun RecentVisitsCard(state: UiState) {
-    val names = remember(state.devices) {
-        buildMap {
-            for (device in state.devices) {
-                if (device.mac.isNotBlank()) put(device.mac, device.name)
-                if (device.ip.isNotBlank()) put("ip:${device.ip}", device.name)
-            }
-        }
-    }
-    SectionCard(padding = 16.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionTitle(title = "最近访问", subtitle = "访客解析过的域名 · 仅域名，不含网页内容")
-            }
-            StatusPill(
-                label = if (state.activityLog) "记录中" else "已关闭",
-                color = if (state.activityLog) statusColors().ok else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        if (state.recentVisits.isEmpty()) {
-            Text(
-                text = if (state.activityLog) {
-                    "还没有记录：访客打开网页或应用时，域名解析会出现在这里"
-                } else {
-                    "访问记录已关闭，可在「设置 · 认证与上网密码」里打开"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            state.recentVisits.forEachIndexed { index, visit ->
-                if (index > 0) HairlineDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = visit.host,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = tabNum),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = names[visit.key]?.ifBlank { "访客" } ?: "访客",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = Formatters.time(visit.at),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
         }
     }
 }

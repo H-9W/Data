@@ -7,7 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.3-0F766E)
+![Version](https://img.shields.io/badge/version-1.3.1-0F766E)
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/H-9W/Data/total?color=0F766E)](https://github.com/H-9W/Data/releases)
 
@@ -30,10 +30,11 @@
 ## 界面预览
 
 <div align="center">
-  <img src="docs/screenshots/v13-main.png" width="240" alt="实时页（v1.3 真机截图）">
-  <img src="docs/screenshots/v13-devices.png" width="240" alt="权限页（v1.3 真机截图）">
-  <img src="docs/screenshots/v13-settings.png" width="240" alt="设置页（v1.3 真机截图）">
-  <p><sub>实时 · 权限 · 设置（v1.3：访问记录、列表 ↔ 详情两级滑动、桌面小组件）</sub></p>
+  <img src="docs/screenshots/v131-main.png" width="240" alt="实时页（v1.3.1 真机截图）">
+  <img src="docs/screenshots/v131-devices.png" width="240" alt="权限页（v1.3.1 真机截图）">
+  <img src="docs/screenshots/v131-detail.png" width="240" alt="设备详情（v1.3.1 真机截图）">
+  <img src="docs/screenshots/v131-export.png" width="240" alt="数据导出（v1.3.1 真机截图）">
+  <p><sub>实时 · 权限 · 设备详情 · 数据导出（v1.3.1：访问记录按应用名推断、单文件 HTML 导出）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -197,6 +198,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.3.1 | 在 1.3 基础上继续更新：实时页去掉「最近访问」卡片，访问记录只在「权限 → 点击某台设备 → 二级详情」里展示，避免管理页被访客域名刷屏；访问记录升级为「应用名 + 包名」，按内置域名特征库推断（微信 / 抖音 / 淘宝 / Google 等 60 余个常见应用与系统服务），未命中标为「未识别应用」并保留原始域名，界面标注「推断」；设置新增「导出数据」，把每台设备的上下行流量、在线状态、接入时间与访问记录生成单文件 HTML，写入「下载/域启」，Android 10+ 走 MediaStore 无需存储权限，10 以下退到应用私有目录；导出文本全部 HTML 转义，防止访客可控的设备名 / 域名注入标签，文件写入放到 IO 线程；流畅度与稳定性：实时页少了每条访问都触发重组的卡片，详情页按访问版本号重组，导出节流不阻塞主线程；版本 1.3.1 / versionCode 23 |
 | v1.3 | 大版本升级：设备页点某一台设备进入二级详情页，看总流量 / 下载 / 上传、在线时长与接入时间，以及连上热点后访问过哪些域名；访问记录来自 DNS 解析，已放行设备的查询会转发上游真实解析并回写域名与次数（只看域名，看不到网页内容与 HTTPS 路径），上游全失败时回落门户应答避免断网；认证模式新增「免认证」，连接即上网，共享密码与管理员审批保持不变，切换时自动重启门户；门户自检从「看端口」升级为真实往返——HTTP 请求门户页面 + 向内置 DNS 发 A 查询，直接给出毫秒耗时；权限页改为列表 ↔ 详情两级滑动，实时页新增「最近访问」，设置页可一键开关 / 清空访问记录，维护页新增单独清空入口，日志页按全部 / 异常 / 正常筛选并显示各档条数，关于页新增逐条保留的版本历史；新增桌面小组件（运行状态、已连设备数、上下行速率，点击回到应用，随服务状态推送刷新）；兼容 Android 10–16；版本 1.3 / versionCode 22 |
 | v1.2.3 | 在 1.2.2 基础上继续更新（仍然只做优化、修复与稳定性打磨，不堆新功能）：流量图动画改成双层挂起——除切页后停止外，应用退到后台也立即停掉呼吸光点与末点弹入，看不见时完全不吃帧；主卡速率读数改为淡入 + 轻微上滑过渡（180ms），每 2 秒一次的采样不再硬跳；底部导航轻点不再把高亮块瞬移到手指位置，只有真正拖动时才跟手，点按保持原位再缓出落位；常驻通知更克制——运行 / 停止切换立即刷新，速率按 KB 取整，几 B/s 的抖动不再重绘；修复选项变少（并行会话 4 段 → 2 段）时残留的拖动位置停在已不存在的格子上，改为随选项数量复位；版本 1.2.3 / versionCode 21 |
 | v1.2.2 | 在 1.2.1 基础上继续更新（不加新功能，只做优化、修复与稳定性打磨）：流量图动画改为按页挂起——切到权限 / 设置页后呼吸光点与末点弹入立即停止，不再在后台逐帧重绘，省电也少一档无谓刷新；图表高度恒定，门户停止后曲线区不再从 168dp 缩成 104dp，卡片不会突然跳一下再弹回来，空态补上淡网格与居中提示，不再是一整块白；连点防抖：底部导航与设置入口连续点击只走最后一段动画、先取消上一段，横滑落位与点按共用同一个入口，不会互相抢动画；修复选项数量变化（并行会话 4 段 ↔ 2 段）时滑块目标没有夹紧导致的滑出轨道 / 回弹错位；修复导航横滑落位判断读到过期页码，快速拖动后触感与最终落页滞后一格；设备列表加入进出场动画，上下线时卡片淡入淡出、顺次挪位，不再突然闪现；APK 1.36MB，真机装机验证应用徽章、关于页更新列表、门户 HTML 版本号均正确；版本 1.2.2 / versionCode 20 |
@@ -217,6 +219,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.3.1 | `Yuqi-Portal-v1.3.1.apk` |
 | v1.3 | `Yuqi-Portal-v1.3.apk` |
 | v1.2.3 | `Yuqi-Portal-v1.2.3.apk` |
 | v1.2.2 | `Yuqi-Portal-v1.2.2.apk` |

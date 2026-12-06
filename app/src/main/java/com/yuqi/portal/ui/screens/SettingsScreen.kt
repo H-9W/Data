@@ -27,10 +27,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -61,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,11 +103,12 @@ import com.yuqi.portal.ui.components.StatusPill
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.tabNum
+import com.yuqi.portal.util.DataExport
 
 private const val GITHUB_URL = "https://github.com/H-9W/Data"
 private const val GITHUB_REPO = "H-9W/Data"
 
-private enum class SettingsRoute { HOME, ACTIVATION, AUTH, NETWORK, MAINTENANCE, LOGS, ABOUT }
+private enum class SettingsRoute { HOME, ACTIVATION, AUTH, NETWORK, MAINTENANCE, LOGS, EXPORT, ABOUT }
 
 private enum class LogFilter(val label: String) {
     ALL("全部"), WARN("异常"), NORMAL("常规")
@@ -208,6 +214,8 @@ fun SettingsScreen(controller: PortalController) {
                     )
 
                     SettingsRoute.LOGS -> LogsPage(controller = controller, onBack = { go(SettingsRoute.HOME) })
+
+                    SettingsRoute.EXPORT -> ExportPage(controller = controller, onBack = { go(SettingsRoute.HOME) })
 
                     SettingsRoute.ABOUT -> AboutPage(onBack = { go(SettingsRoute.HOME) })
                 }
@@ -325,6 +333,14 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     title = "维护与重置",
                     subtitle = "重建规则、重置统计、清空授权、停止门户",
                     onClick = { onOpen(SettingsRoute.MAINTENANCE) }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
+                SettingRow(
+                    icon = Icons.Filled.Share,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    title = "导出数据",
+                    subtitle = "设备流量与访问记录导出为 HTML 报告",
+                    onClick = { onOpen(SettingsRoute.EXPORT) }
                 )
                 HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
                 SettingRow(
@@ -597,7 +613,7 @@ private fun AuthPage(
 
         item(key = "activity") {
             SectionCard {
-                SectionTitle(title = "访客访问记录", subtitle = "记录未认证设备解析过的域名，只存在内存，重启即清空")
+                SectionTitle(title = "访客访问记录", subtitle = "记录域名并推断应用，只存在内存，重启即清空")
                 Spacer(modifier = Modifier.height(6.dp))
                 SettingRow(
                     icon = Icons.AutoMirrored.Filled.List,
@@ -624,7 +640,7 @@ private fun AuthPage(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Caption("访问记录来自内置 DNS 的解析请求：只能看到「解析了哪些域名」，看不到具体网页内容与 HTTPS 路径。")
+                Caption("访问记录来自内置 DNS 的解析请求：能看到域名、访问次数与推断的应用名/包名，看不到具体网页内容与 HTTPS 路径；应用识别按域名特征库推断，可能不准。仅在「权限 → 点击某台设备 → 详情」里展示，可在设置里导出为 HTML。")
             }
         }
     }
@@ -980,6 +996,100 @@ private fun isWarnLine(line: String): Boolean {
     return keywords.any { line.contains(it) }
 }
 
+// ---------------- 导出 ----------------
+
+/**
+ * 导出数据（1.3.1 新增）。
+ *
+ * 只在本机生成一份 HTML：设备流量、在线状态、访问过的域名与推断应用。
+ * 写入「下载/域启」，不申请存储权限（Android 10+ 走 MediaStore）。
+ */
+@Composable
+private fun ExportPage(controller: PortalController, onBack: () -> Unit) {
+    val state by controller.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<DataExport.Result?>(null) }
+    val colors = statusColors()
+
+    SubPage(title = "导出数据", subtitle = "设备流量与访问记录 · HTML 报告", onBack = onBack) {
+        item(key = "intro") {
+            SectionCard {
+                SectionTitle(title = "报告内容", subtitle = "本机生成，不上传任何服务器")
+                Spacer(modifier = Modifier.height(10.dp))
+                InfoRow("设备", "${state.devices.size} 台", true)
+                InfoRow("访问记录", "${state.activityTotal} 条 · ${state.dnsHosts} 个域名", state.activityTotal > 0)
+                InfoRow("记录开关", if (state.activityLog) "已开启" else "已关闭", state.activityLog)
+                InfoRow("输出格式", "单文件 HTML · 自带样式", true)
+            }
+        }
+
+        item(key = "action") {
+            SectionCard(padding = 16.dp) {
+                Text(
+                    text = "导出会为每台设备写入上下行流量、在线状态与接入时间，并列出该设备访问过的域名、" +
+                        "推断的应用名和包名。报告可直接用浏览器打开或转发保存。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                PrimaryAction(
+                    text = if (busy) "正在生成报告…" else "导出为 HTML",
+                    enabled = !busy,
+                    icon = Icons.Filled.Share,
+                    onClick = {
+                        if (busy) return@PrimaryAction
+                        busy = true
+                        scope.launch {
+                            val html = withContext(Dispatchers.Default) {
+                                DataExport.buildHtml(state, controller::activityFor)
+                            }
+                            val saved = withContext(Dispatchers.IO) { DataExport.save(context, html) }
+                            result = saved
+                            busy = false
+                            Toast.makeText(
+                                context,
+                                if (saved.ok) "已导出到 ${saved.location}" else "导出失败：${saved.location}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                )
+            }
+        }
+
+        result?.let { saved ->
+            item(key = "result") {
+                SectionCard {
+                    SectionTitle(
+                        title = if (saved.ok) "导出完成" else "导出失败",
+                        subtitle = if (saved.ok) "可在文件管理器的「下载/域启」里找到" else "请检查存储空间后重试"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = saved.location,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = if (saved.ok) colors.ok else colors.danger
+                    )
+                }
+            }
+        }
+
+        item(key = "note") {
+            SectionCard {
+                SectionTitle(title = "说明", subtitle = "关于隐私与准确性")
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "应用名按域名特征库推断，可能与实际应用不完全一致；记录只包含域名解析，" +
+                        "看不到网页内容、HTTPS 路径或账号信息。访问记录关闭期间不会产生新数据，已有记录仍可导出。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 // ---------------- 关于 ----------------
 
 @Composable
@@ -1018,18 +1128,13 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.3 在 1.2.3 基础上做大版本升级")
+                SectionTitle(title = "本次更新", subtitle = "v1.3.1 在 1.3 基础上继续更新")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("设备详情：在设备页点某一台设备进入二级页，看它总共用了多少流量、上传多少、下载多少，以及连上热点后访问过哪些域名")
-                UpdateLine("访问记录：已放行设备的 DNS 查询会转发到上游真实解析并记录域名，只记域名与次数，看不到网页内容和 HTTPS 路径")
-                UpdateLine("认证模式升级：新增「免认证」模式，连接热点即可上网，适合开放场景；原有共享密码与管理员审批保持不变")
-                UpdateLine("DNS 升级：放行设备走真实上游解析，上游全部失败时自动回落到门户应答，避免已放行设备彻底断网")
-                UpdateLine("门户自检升级：不再只看端口占用，真实请求门户页面并发送 DNS 查询，直接给出毫秒耗时与失败原因")
-                UpdateLine("权限、实时、设置页升级：权限页两级滑动（列表 ↔ 详情），实时页新增「最近访问」，设置页可一键开关或清空访问记录")
-                UpdateLine("维护与运行日志升级：维护页可单独清空访问记录，日志页按全部 / 异常 / 正常筛选并显示各档条数")
-                UpdateLine("关于页升级：新增版本历史，旧版本记录不再合并，逐条保留")
-                UpdateLine("桌面小组件：把运行状态、已连设备数与上下行速率放到桌面，点一下直接回到实时页")
-                UpdateLine("兼容 Android 10 到 Android 16，最低仍为 Android 8.0")
+                UpdateLine("访问记录收口：实时页不再展示「最近访问」，只有管理员在「权限」里点某台设备进入二级详情，才能看到该设备的访问记录")
+                UpdateLine("访问记录升级：每条记录增加应用名称与包名，按本地域名特征库推断，未命中标为「未识别应用」并保留原始域名")
+                UpdateLine("设置新增「导出数据」：把设备流量、在线状态与访问记录写成一份自带样式的 HTML，存到「下载/域启」，不需要存储权限")
+                UpdateLine("稳定性与安全：导出文本全部做 HTML 转义，避免访客可控的设备名 / 域名被当成标签执行；导出只在 IO 线程写文件")
+                UpdateLine("流畅度：实时页去掉每条访问都重组一次的卡片，详情页按访问版本号重组，列表与导出都不阻塞主线程")
             }
         }
 
@@ -1087,6 +1192,8 @@ private fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.3.1", "访问记录收口到设备详情、应用名与包名识别、HTML 数据导出、转义与线程加固")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3", "设备详情与访问记录、免认证模式、DNS 与门户自检升级、桌面小组件")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.2.3", "动画双层挂起、速率读数淡入上滑、导航轻点不瞬移、通知按 KB 取整")
