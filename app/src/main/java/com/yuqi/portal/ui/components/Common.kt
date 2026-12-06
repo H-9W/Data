@@ -398,11 +398,14 @@ fun SegmentedPill(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var dragPosition by remember { mutableFloatStateOf(-1f) }
+    // 选项数量会变（如并行会话 4 段 ↔ 2 段）：滑块目标必须夹在合法格子里，
+    // 否则 Animatable 会带着旧索引跑到轨道外面，出现滑块错位或回弹
+    val maxIndex = (options.size - 1).coerceAtLeast(0)
     // 选中变化时滑块弹性落位：松手后不是硬跳，而是一小段带阻尼的滑行
-    val settledPos = remember { Animatable(selectedIndex.toFloat()) }
-    LaunchedEffect(selectedIndex) {
+    val settledPos = remember { Animatable(selectedIndex.coerceIn(0, maxIndex).toFloat()) }
+    LaunchedEffect(selectedIndex, maxIndex) {
         settledPos.animateTo(
-            targetValue = selectedIndex.toFloat(),
+            targetValue = selectedIndex.coerceIn(0, maxIndex).toFloat(),
             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
         )
     }
@@ -432,7 +435,7 @@ fun SegmentedPill(
         Box(
             modifier = Modifier
                 .offset {
-                    val pos = if (dragPosition < 0f) settledPos.value else dragPosition
+                    val pos = if (dragPosition < 0f) settledPos.value.coerceIn(0f, maxIndex.toFloat()) else dragPosition
                     IntOffset((pos * stepPx).roundToInt(), 0)
                 }
                 .width(itemWidth)

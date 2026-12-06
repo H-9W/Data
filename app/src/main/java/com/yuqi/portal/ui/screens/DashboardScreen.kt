@@ -73,7 +73,8 @@ import com.yuqi.portal.util.Formatters
 fun DashboardScreen(
     controller: PortalController,
     onStart: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    active: Boolean = true
 ) {
     val state by controller.uiState.collectAsStateWithLifecycle()
     val colors = statusColors()
@@ -105,7 +106,7 @@ fun DashboardScreen(
 
         item(key = "hero") { HeroCard(state = state) }
 
-        item(key = "chart") { TrafficCard(state = state) }
+        item(key = "chart") { TrafficCard(state = state, active = active) }
 
         item(key = "check") {
             SelfCheckCard(
@@ -285,7 +286,7 @@ private fun HeroBanner(text: String, color: Color) {
 
 /** 流量趋势卡：图例用色点 + 当前值，不再堆一排说明文字。 */
 @Composable
-private fun TrafficCard(state: UiState) {
+private fun TrafficCard(state: UiState, active: Boolean) {
     val (downColor, upColor) = chartColors()
     val empty = state.onlineCount == 0 || !state.running
     // 只在「在线且运行」时展示曲线，避免停止后残留的历史曲线还在浮动
@@ -319,7 +320,7 @@ private fun TrafficCard(state: UiState) {
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        TrafficChart(down = down, up = up, modifier = Modifier.fillMaxWidth())
+        TrafficChart(down = down, up = up, modifier = Modifier.fillMaxWidth(), active = active)
         Spacer(modifier = Modifier.height(4.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(

@@ -29,6 +29,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -131,12 +132,15 @@ fun SettingsScreen(controller: PortalController) {
     var route by rememberSaveable { mutableStateOf(SettingsRoute.HOME) }
     val pagerState = rememberPagerState(pageCount = { 2 })
     val scope = rememberCoroutineScope()
+    // 连点不同入口时只走最后一段动画：取消上一次还在跑的翻页，避免动画排队、页面来回晃
+    var navJob by remember { mutableStateOf<Job?>(null) }
 
     // 入口页是第 0 页，二级页是第 1 页：打开就向左滑进去，返回就向右滑回来，
     // 和底部导航用的是同一套分页动作，手指滑到哪一页就落在哪一页。
     fun go(target: SettingsRoute) {
         route = target
-        scope.launch {
+        navJob?.cancel()
+        navJob = scope.launch {
             pagerState.animateScrollToPage(
                 if (target == SettingsRoute.HOME) 0 else 1,
                 animationSpec = tween(260)
@@ -938,19 +942,15 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.2 全新设计语言 · 滑动切换")
+                SectionTitle(title = "本次更新", subtitle = "v1.2.2 在 1.2.1 基础上继续更新")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("流量趋势动画升级：曲线入场自左向右生长，网格同步淡入；末端采样点带呼吸光点，每次新数据从底部弹入到位，不再硬切一格")
-                UpdateLine("滑动模块优化：底部导航横滑加入惯性——快速一挥直接走一格、慢拖按落点就近吸附，跨页给轻微触感；整页滑动一次手势最多翻一页，不会甩过两页")
-                UpdateLine("分段滑块松手后弹性落位，跨格同样有触感反馈，拖动时不在旧位置回跳")
-                UpdateLine("部分界面细节：导航图标加大、文字字距收紧、角标改为白描边小圆点；流量卡图例增加实时状态点，峰值单独标注")
-                UpdateLine("全新界面设计：实时 / 权限 / 设置三页与访客门户重做，大圆角卡片、发丝描边分层、等宽数字，设置拆为入口页 + 六个二级页")
-                UpdateLine("三页横向滑动切换：手指滑到哪一页，底部导航高亮块就跟到哪，滑动与点击共用同一套状态")
-                UpdateLine("悬浮玻璃导航：半透明胶囊 + 柔和高亮描边，内容从下方经过时可见透色；整条导航支持按住横滑换页，松手落到最近一页")
-                UpdateLine("设置二级页同样左右滑动进出，返回手势与返回键一致；分段选择器（激活方式 / 并行会话 / 设备筛选）改为可拖动滑块，松手即生效")
-                UpdateLine("流畅度专项：流量曲线自绘替代第三方图表库（包体 3.7MB → 1.3MB）、三页常驻、状态按页切片、去掉顶部渐变压暗与投影离屏层")
-                UpdateLine("真机实测：三页连续滑动掉帧 1.7%、设置二级页 1.6%、导航横滑 1.7%，95 分位 22–24ms")
-                UpdateLine("保留 1.1.3 的全部修复：密码登录即放行、读计数不占放行锁、并行会话自动降级")
+                UpdateLine("在 1.2.1 基础上继续更新：这一版不加新功能，只做优化、修复与稳定性打磨")
+                UpdateLine("动画按页挂起：切到权限/设置页后，流量图的呼吸光点与末点弹入立即停止，不在后台逐帧重绘，省电也更稳")
+                UpdateLine("图表高度恒定：门户停止后曲线区不再从 168dp 缩成 104dp，卡片不会突然跳一下再弹回来")
+                UpdateLine("连点防抖：底部导航与设置入口连续点击只走最后一段动画，上一段先取消，页面不再来回拉扯")
+                UpdateLine("修复：选项数量变化（并行会话 4 段 ↔ 2 段）时滑块目标夹在合法范围内，不再滑出轨道或回弹错位")
+                UpdateLine("修复：导航横滑的落位判断改用最新页码，快速拖动后的触感与最终落页不会滞后一格")
+                UpdateLine("设备列表加入进出场动画：设备上下线时卡片淡入淡出、顺次挪位，不会突然闪一下")
             }
         }
 

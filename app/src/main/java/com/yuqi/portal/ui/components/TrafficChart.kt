@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +70,9 @@ fun TrafficChart(
     down: List<Long>,
     up: List<Long>,
     modifier: Modifier = Modifier,
-    height: Dp = 168.dp
+    height: Dp = 168.dp,
+    // 只在所在页面可见时运行动画：切到别的页后呼吸点与弹入完全停掉，不再逐帧重绘
+    active: Boolean = true
 ) {
     val (downColor, upColor) = chartColors()
     val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
@@ -87,33 +91,63 @@ fun TrafficChart(
 
     // 新采样：末端点从底部弹到目标位置，避免曲线「一帧跳一格」的生硬感
     val tipLift = remember { Animatable(1f) }
+    val latestActive by rememberUpdatedState(active)
     LaunchedEffect(down.lastOrNull(), up.lastOrNull(), down.size) {
+        // 页面不可见时直接落到稳定态：不启动动画，也就不会在后台逐帧重绘
+        if (!latestActive) {
+            tipLift.snapTo(1f)
+            return@LaunchedEffect
+        }
         tipLift.snapTo(0f)
         tipLift.animateTo(1f, tween(durationMillis = 460, easing = FastOutSlowInEasing))
     }
 
-    // 末端的呼吸光点：独立小画布，动画只重绘这一小块
-    val pulse = rememberInfiniteTransition(label = "trafficPulse")
-    val pulsePhase by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "trafficPulsePhase"
-    )
+    // 末端的呼吸光点：独立小画布，动画只重绘这一小块；不可见时连动画都不创建
+    val pulsePhase: Float = if (active && !empty) {
+        val pulse = rememberInfiniteTransition(label = "trafficPulse")
+        val phase by pulse.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1700, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "trafficPulsePhase"
+        )
+        phase
+    } else {
+        // 1f 表示脉冲扩散结束：只留一个静止的实心点，不产生任何动画帧
+        1f
+    }
     var chartSize by remember { mutableStateOf(IntSize.Zero) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (empty) 104.dp else height)
+            // 高度恒定：没数据时只把文字居中，卡片不会突然缩一截再弹回来
+            .height(height)
     ) {
         if (empty) {
+            // 空态也把网格画出来，卡片是一个「空图表」而不是一大块白
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val top = 2.dp.toPx()
+                val bottom = size.height - 1.dp.toPx()
+                for (i in 0..2) {
+                    val y = top + (bottom - top) * i / 2f
+                    drawLine(
+                        color = gridColor.copy(alpha = gridColor.alpha * 0.75f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 0.8.dp.toPx()
+                    )
+                }
+            }
             Text(
                 text = "暂无流量数据",
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.labelMedium,
                 color = labelColor
             )

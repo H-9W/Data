@@ -39,6 +39,8 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -147,6 +150,8 @@ private fun PortalApp(controller: PortalController) {
     // 分页容器：三页横向排列，左右滑动即可切换，底部导航的选中块跟随手指移动
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val scope = rememberCoroutineScope()
+    // 连续点导航时只认最后一次：先把上一段翻页动画取消，避免多次点击排成一队互相拉扯
+    var navJob by remember { mutableStateOf<Job?>(null) }
 
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -182,7 +187,13 @@ private fun PortalApp(controller: PortalController) {
                     pagerState = pagerState,
                     pendingBadge = badge,
                     onSelect = { index ->
-                        scope.launch { pagerState.animateScrollToPage(index) }
+                        navJob?.cancel()
+                        navJob = scope.launch {
+                            pagerState.animateScrollToPage(
+                                index,
+                                animationSpec = tween(300, easing = FastOutSlowInEasing)
+                            )
+                        }
                     }
                 )
             }
@@ -208,7 +219,9 @@ private fun PortalApp(controller: PortalController) {
                         PortalTab.Live -> DashboardScreen(
                             controller = controller,
                             onStart = { PortalService.start(context) },
-                            onStop = { PortalService.stop(context) }
+                            onStop = { PortalService.stop(context) },
+                            // 只有实时页在前台时才跑图表动画
+                            active = pagerState.currentPage == index
                         )
 
                         PortalTab.Access -> DevicesScreen(
@@ -257,6 +270,9 @@ private fun PortalDock(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var dockDrag by remember { mutableFloatStateOf(-1f) }
+    // 手势回调在 pointerInput 里长期存活，直接读 pagerState.currentPage 会拿到旧值；
+    // 用 rememberUpdatedState 保证每次落位判断用的都是当前真实页
+    val currentPage by rememberUpdatedState(pagerState.currentPage)
     val iconRowHeight = 56.dp
     val iconRowShape = RoundedCornerShape(22.dp)
     Box(
@@ -390,16 +406,12 @@ private fun PortalDock(
                                     else -> 0
                                 }
                                 val target = (base + flingStep).coerceIn(0, count - 1)
-                                if (target != pagerState.currentPage) {
+                                if (target != currentPage) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                                 dockDrag = -1f
-                                scope.launch {
-                                    pagerState.animateScrollToPage(
-                                        target,
-                                        animationSpec = tween(280, easing = FastOutSlowInEasing)
-                                    )
-                                }
+                                // 和点按走同一条入口：先取消上一段翻页动画，横滑与连点不会互相抢
+                                onSelect(target)
                             }
                         }
                 )

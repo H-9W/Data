@@ -209,16 +209,19 @@ fun DevicesScreen(
         }
 
         items(devices, key = { it.mac }) { device ->
-            DeviceCard(
-                device = device,
-                nowMinute = nowMinute,
-                passwordMode = passwordMode,
-                onApprove = controller::approve,
-                onReject = controller::reject,
-                onDisconnect = controller::disconnect,
-                onRemove = { removing = device },
-                onRename = { renaming = device }
-            )
+            // 设备上下线时整张卡片淡入淡出、顺次挪位，列表不会“闪一下”
+            Box(modifier = Modifier.animateItem()) {
+                DeviceCard(
+                    device = device,
+                    nowMinute = nowMinute,
+                    passwordMode = passwordMode,
+                    onApprove = controller::approve,
+                    onReject = controller::reject,
+                    onDisconnect = controller::disconnect,
+                    onRemove = { removing = device },
+                    onRename = { renaming = device }
+                )
+            }
         }
     }
 }
