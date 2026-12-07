@@ -159,13 +159,12 @@ internal fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.5.3 继续收紧在线更新：断开能续、装前验签、空间先看")
+                SectionTitle(title = "本次更新", subtitle = "v1.5.4 把下载内核抽出来做可测验证，并清掉最后一批静态告警")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("下载支持断点续传：失败不再把临时文件删掉，重试时用 HTTP Range 从已下载的字节处接着下，服务器不支持续传才退回整包重下")
-                UpdateLine("续传时摘要接着算：先把已有片段喂给 SHA-256，再续写新字节，整包摘要仍然只有一份，GitHub 给了 digest 就照样校验")
-                UpdateLine("拉起安装器前先验包：包名必须是本应用、签名必须与本机正在跑的这份一致，缓存被替换成别的 APK 会被直接拒绝并说明原因")
-                UpdateLine("下载前先看缓存空间：不够整包大小的 1.5 倍就当场提示需要多少、可用多少，不会写到一半才报存储失败")
-                UpdateLine("下载失败会把「已下载多少、重试会接着续传」写进提示；「重新下载」则明确丢缓存从头再来")
+                UpdateLine("下载内核从更新管理里抽成独立模块（DownloadEngine），不再依赖任何 Android API：整包下载、Range 续传、服务器忽略 Range 退回整包、摘要计算、进度回调都在这里，更新管理只负责状态与落盘")
+                UpdateLine("新增本地 HTTP 端点的单测：模拟支持 Range 的 206、不支持 Range 的 200、404 三种响应，验证续传偏移、整包摘要、失败时保留临时文件、进度不回退，共 6 条用例")
+                UpdateLine("Lint 从 9 条警告清到 0：小部件布局的 4 处硬编码文案移入 strings.xml、targetCellWidth/Height 标注 API 31、两处 Uri.parse 与一处 SharedPreferences.edit 改用 core-ktx 扩展")
+                UpdateLine("清掉拆分设置页时留下的多余导入，以及 1.5.3 删除旧下载实现后残留的工具函数")
             }
         }
 
@@ -227,6 +226,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.4", "下载内核可测化：抽出 DownloadEngine（不依赖 Android API），用本地 HTTP 端点单测覆盖整包下载、206 续传、忽略 Range 退回整包、404 失败保留临时文件与进度单调；Lint 9 warning → 0")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.3", "在线更新再加固：下载支持 HTTP Range 断点续传（失败保留临时文件、重试接着下）、续传时摘要连续计算、拉起安装器前校验包名与签名、下载前预检缓存空间、失败提示带已下载进度")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.2", "在线更新加固：自动检查 2 小时节流、下载后校验 GitHub sha256 摘要、进度条平滑过渡、只保留最新安装包、失败文案与重试细化")

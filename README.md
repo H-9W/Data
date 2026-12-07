@@ -5,7 +5,7 @@
 **把手机热点变成可管理、可审计的访客网络入口**
 
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
-![Version](https://img.shields.io/badge/version-1.5.3-0F766E)
+![Version](https://img.shields.io/badge/version-1.5.4-0F766E)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -32,9 +32,9 @@
 <div align="center">
   <img src="docs/screenshots/v15-main.png" width="240" alt="实时页（v1.5 真机截图）">
   <img src="docs/screenshots/v15-settings.png" width="240" alt="设置页（v1.5 真机截图）">
-  <img src="docs/screenshots/v151-about.png" width="240" alt="关于与在线更新（v1.5.1 真机截图）">
+  <img src="docs/screenshots/v154-about.png" width="240" alt="关于与在线更新（v1.5.4 真机截图）">
   <img src="docs/screenshots/v132-portal-pc.png" width="240" alt="PC 端门户（v1.3.2 桌面渲染）">
-  <p><sub>实时 · 设置 · 关于与在线更新 · PC 端门户（v1.5.1：GitHub 版本对比、应用内下载与直接安装）</sub></p>
+  <p><sub>实时 · 设置 · 关于与在线更新 · PC 端门户（v1.5.4：GitHub 版本对比、应用内下载与直接安装）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -167,6 +167,7 @@ flowchart LR
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.5.4 | 在 1.5.3 基础上做一件事：把下载内核抽出来做可验证的测试，并把最后一批静态告警清零，不加新功能。① 结构——原本埋在 `UpdateManager` 里的下载循环（拼 Range 头、判 206/200、续写文件、喂摘要、上报进度）整段抽成 `update/DownloadEngine.kt`，不依赖任何 Android API，`UpdateManager` 只保留状态机、空间预检、校验、改名与缓存清理；② 单测——因为引擎是纯 JVM 代码，可以在单测里起一个 `ServerSocket` 手写的本地 HTTP 端点，分别模拟「支持 Range 的 206」「永远回 200 的服务器」「404」，覆盖六条路径：整包下载（大小与摘要正确）、预置 40000 字节后 206 续传（偏移 40000 且摘要仍是整包摘要）、服务器忽略 Range 时退回整包重下、`.part` 比整包还大时丢弃而不是追加、404 抛 `IOException` 且不动临时文件（才有得续）、进度回调单调不回退并最终等于总大小；③ 清理——Lint 从 9 条警告清到 `No issues found`：`widget_portal.xml` 的 4 处硬编码文案移入 `strings.xml`（`widget_title` / `widget_status_stopped` / `widget_devices_empty` / `widget_rates_empty`）、`widget_portal_info.xml` 的 `targetCellWidth/Height` 加 `tools:targetApi="31"`、`DataExport` 与 `ExportPage` 的 `Uri.parse()` 改 `toUri()`、`PortalWidget` 的 `prefs.edit().apply()` 改 core-ktx 的 `edit {}`；同时删掉拆分设置页时遗留的未用导入、以及 1.5.3 移除旧下载实现后残留的 `toHex()` 与几个 `java.io` / `java.security` 导入；单测 95 → 101 条 / 18 套全绿，Lint 0 error / 0 warning；真机 PELM00 / Android 13 从 1.3.5（vc27）覆盖升级到 1.5.4（vc33）成功，关于页与实时页渲染正常；版本 1.5.4 / versionCode 33 |
 | v1.5.3 | 在 1.5.2 基础上继续收紧在线更新，仍不加新功能：① 断点续传——下载失败不再删掉 `.part`，重试时带 `Range: bytes=N-` 从已下载的字节处接着写，服务器回 `206` 就续写、回 `200`（不支持 Range 或远端文件已变）才退回整包重下，「重新下载」按钮显式 `restart = true` 丢掉缓存从头来；② 摘要连续计算——续传时先把已有片段喂给同一个 `MessageDigest`，再追加新字节，整包 SHA-256 仍只有一份，1.5.2 的 `digest` 校验照旧生效；③ 安装前验包——拉起安装器之前用 `getPackageArchiveInfo` 读下载好的 APK，包名必须是 `com.yuqi.portal`、签名证书指纹必须与本机正在运行的这份完全一致（API 28+ 走 `signingInfo.apkContentsSigners`，26/27 退回已废弃的 `signatures`），不一致直接 `Failed` 并说明是包名不符还是签名不符，不再等到用户点了「安装」才被系统拦下；校验逻辑抽成纯函数 `ApkVerifier.verify/signaturesMatch/fingerprint`，配 `ApkVerifierTest`（包名不符 / 签名不符 / 空签名 / 损坏包 / 顺序无关 / 指纹格式）；④ 空间预检——下载前用 `StorageManager.getAllocatableBytes`（拿不到再退 `cacheDir.usableSpace`）比较「可分配空间 < 包大小 1.5 倍」，不够就当场提示需要多少、可用多少，不会写到一半才报存储失败；⑤ 失败提示带上「已下载 xx MB，重试会接着续传」，进度从断点起算；单测 89 → 95 条 / 17 套全绿，Lint 0 error / 9 warning；版本 1.5.3 / versionCode 32 |
 | v1.5.2 | 在 1.5.1 基础上只做在线更新链路的加固与细节修正，不加新功能：① 自动检查加 2 小时节流——GitHub 未登录接口每小时只有 60 次额度，冷启动就发一次请求的话，一天里反复开关几次应用就会把自己查成 403，现在把上次检查时间写进 `yq_update` 的首选项（`last_check_at`），2 小时内再启动直接跳过，手动点「检查更新」不受节流影响；② 下载时边写边算 SHA-256，用 GitHub Release 资源自带的 `digest`（`sha256:xxx`）比对，不一致就把文件删掉并报「安装包校验失败」，不把可疑的包交给系统安装器；`digest` 字段缺失时跳过校验保持旧行为，比较前统一转小写，`UpdateChecker` 里新增可单测的纯函数 `matchesDigest()`；③ 下载完成后自动清理缓存——`pruneOldPacks()` 只保留当前这一份 APK，旧版本安装包与中断留下的 `.part` 一并删掉，长期使用缓存目录不会越攒越大；④ 进度条从「一格一格跳」改为 `animateFloatAsState` + `tween(280ms)` 平滑过渡（进度仍按 2% 或 200ms 节流上报，不会每读一次就重组一次界面），关于页卡片与弹窗里的进度条都改；⑤ 修文案——「已下载」那行末尾多出来的逗号去掉，权限提示改成「，请先允许『安装未知应用』」，与按钮上的「去允许安装」口径一致；⑥ 顺手清掉本版本新增的 4 条 Lint 警告（`ObsoleteSdkInt` 的 API 26 兜底判断、两处 `Uri.parse` 与一处 `edit()` 改用 core-ktx 扩展），并把 `AboutPage` 的本次更新与版本历史补到 1.5.2；单测 88 → 89 条 / 16 套全绿，Lint 0 error / 9 warning；版本 1.5.2 / versionCode 31 |
 | v1.5.1 | 在 1.5 基础上新增应用内在线更新，并把几处交互细节收紧：启动时异步读取 GitHub Releases（`api.github.com/repos/H-9W/Data/releases`）与本机 `BuildConfig.VERSION_NAME` 比对，版本号按数字逐段比较（`1.5.1 > 1.5`、`1.10 > 1.9`），草稿与预发布版本跳过，字段缺失或格式不对的条目只跳过单条，不会让整次检查失败；发现新版后在任意页面弹一次提示（可选「稍后」，同一版本不再重复打扰），「关于」页新增「在线更新」卡片可随时手动检查、看进度、重试；下载在本应用内完成，`HttpURLConnection` 8 秒超时，边下边按「2% 或 200ms」节流刷新百分比与已下/总大小，可退回后台继续，先写 `.part` 临时文件再改名，失败只删临时文件、已下好的同版本同大小安装包下次直接复用；下载完成用已有的 `FileProvider`（`cache/update/` 已加入 `file_paths.xml`）把 APK 授权给系统安装器，`ACTION_VIEW` + `application/vnd.android.package-archive` 直接安装，不跳浏览器、不用自己去仓库翻包；新声明 `REQUEST_INSTALL_PACKAGES`，安装前用 `canRequestPackageInstalls()` 判断「安装未知应用」，未开启时按钮直接变成「去允许安装」并跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`；检查失败静默（自动检查不打扰，手动检查才在卡片里给出可重试原因）；`Json` 补了不依赖第三方库的极简解析（对象 / 数组 / 字符串转义 / 数字），新增 `UpdateCheckerTest` 覆盖版本比较与脏数据；单测 83 → 88 条 / 16 套全绿，Lint 仍 0 error；版本 1.5.1 / versionCode 30 |
@@ -197,6 +198,7 @@ flowchart LR
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.5.4 | `Yuqi-Portal-v1.5.4.apk` |
 | v1.5.3 | `Yuqi-Portal-v1.5.3.apk` |
 | v1.5.2 | `Yuqi-Portal-v1.5.2.apk` |
 | v1.5.1 | `Yuqi-Portal-v1.5.1.apk` |

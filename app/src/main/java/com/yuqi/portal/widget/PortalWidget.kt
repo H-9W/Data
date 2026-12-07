@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
+import androidx.core.content.edit
 import com.yuqi.portal.MainActivity
 import com.yuqi.portal.R
 import com.yuqi.portal.core.UiState
@@ -40,14 +41,13 @@ object PortalWidget {
         lastPublishAt = now
         lastRunning = state.running
 
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_RUNNING, state.running)
-            .putInt(KEY_ONLINE, state.onlineCount)
-            .putInt(KEY_PENDING, state.pendingCount)
-            .putLong(KEY_DOWN, state.totalDownBps)
-            .putLong(KEY_UP, state.totalUpBps)
-            .apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_RUNNING, state.running)
+            putInt(KEY_ONLINE, state.onlineCount)
+            putInt(KEY_PENDING, state.pendingCount)
+            putLong(KEY_DOWN, state.totalDownBps)
+            putLong(KEY_UP, state.totalUpBps)
+        }
 
         render(context, state.running, state.onlineCount, state.pendingCount, state.totalDownBps, state.totalUpBps)
     }

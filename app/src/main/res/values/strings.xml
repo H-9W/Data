@@ -2,4 +2,7 @@
 <resources>
     <string name="app_name">域启热点门户</string>
     <string name="widget_description">显示门户运行状态、已连设备数与实时上下行速率</string>
-</resources>
+    <string name="widget_title">域启热点门户</string>
+    <string name="widget_status_stopped">门户已停止</string>
+    <string name="widget_devices_empty">已连 0 台 · 待处理 0 台</string>
+    <string name="widget_rates_empty">↓ 0 B/s   ↑ 0 B/s</string></resources>

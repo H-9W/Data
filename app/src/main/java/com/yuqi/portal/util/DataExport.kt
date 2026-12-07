@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.DeviceSnapshot
 import com.yuqi.portal.core.UiState
@@ -237,7 +238,7 @@ object DataExport {
         if (ref.isBlank()) return ref
         return runCatching {
             if (ref.startsWith("content://")) {
-                val uri = Uri.parse(ref)
+                val uri = ref.toUri()
                 val columns = arrayOf(
                     MediaStore.MediaColumns.DISPLAY_NAME,
                     MediaStore.MediaColumns.RELATIVE_PATH

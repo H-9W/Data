@@ -2,7 +2,6 @@ package com.yuqi.portal.ui.screens
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.WebView
@@ -89,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.ActivationMode
@@ -148,7 +148,7 @@ internal fun ExportPage(
             val html = withContext(Dispatchers.IO) {
                 runCatching {
                     if (ref.startsWith("content://")) {
-                        context.contentResolver.openInputStream(Uri.parse(ref))
+                        context.contentResolver.openInputStream(ref.toUri())
                             ?.bufferedReader()
                             ?.use { it.readText() }
                     } else {

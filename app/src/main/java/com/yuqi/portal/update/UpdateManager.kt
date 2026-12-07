@@ -24,12 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import java.util.Locale
 
 /** 应用内自更新状态机。界面只读这个 StateFlow，不直接摸网络与文件。 */
@@ -129,7 +125,31 @@ object UpdateManager {
             val resumeFrom = if (partial.isFile) partial.length().coerceAtLeast(0L) else 0L
             _state.value = UpdateState.Downloading(release, -1, resumeFrom, release.apkSize)
 
-            val result = runCatching { downloadTo(partial, release) }
+            val result = runCatching {
+                // 1.5.4：下载内核抽到 DownloadEngine，这里只负责把进度节流后写进状态机
+                var lastPercent = -1
+                var lastAt = 0L
+                DownloadEngine.download(
+                    url = release.apkUrl,
+                    partial = partial,
+                    expectedSize = release.apkSize,
+                    timeoutMs = TIMEOUT_MS,
+                    userAgent = "YuqiPortal/${BuildConfig.VERSION_NAME}"
+                ) { bytes, total ->
+                    val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
+                    val now = SystemClock.elapsedRealtime()
+                    if (percent != lastPercent || now - lastAt > 200) {
+                        lastPercent = percent
+                        lastAt = now
+                        _state.value = UpdateState.Downloading(
+                            release,
+                            percent.coerceIn(0, 100),
+                            bytes,
+                            total
+                        )
+                    }
+                }
+            }.map { Downloaded(it.size, it.sha256) }
 
             result.fold(
                 onSuccess = { downloaded ->
@@ -156,77 +176,6 @@ object UpdateManager {
                     _state.value = UpdateState.Failed(readableError(error) + resumeHint(partial), release)
                 }
             )
-        }
-    }
-
-    /**
-     * 1.5.3：边下边算摘要，支持 HTTP Range 续传。
-     * 先把已有 `.part` 的字节喂给摘要器，再从断点续写；服务器不支持 Range（回 200）时退回整包重下。
-     */
-    private fun downloadTo(partial: File, release: UpdateRelease): Downloaded {
-        var existing = if (partial.isFile) partial.length().coerceAtLeast(0L) else 0L
-        if (release.apkSize > 0 && existing > release.apkSize) {
-            runCatching { partial.delete() }
-            existing = 0L
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        if (existing > 0) partial.inputStream().use { feedDigest(it, digest) }
-
-        val connection = open(release.apkUrl, rangeFrom = existing)
-        try {
-            val code = connection.responseCode
-            if (code >= 400) throw IOException("HTTP $code")
-            if (existing > 0 && code != HttpURLConnection.HTTP_PARTIAL) {
-                // 服务器不认 Range（或远端文件变了），只能整包重来
-                existing = 0L
-                digest.reset()
-            }
-            val length = connection.contentLengthLong
-            val total = when {
-                code == HttpURLConnection.HTTP_PARTIAL && length > 0 -> existing + length
-                length > 0 -> length
-                else -> release.apkSize
-            }
-            connection.inputStream.use { input ->
-                FileOutputStream(partial, existing > 0).use { output ->
-                    var bytes = existing
-                    var lastPercent = -1
-                    var lastAt = 0L
-                    val buffer = ByteArray(8 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        bytes += read
-                        val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
-                        val now = SystemClock.elapsedRealtime()
-                        if (percent != lastPercent || now - lastAt > 200) {
-                            lastPercent = percent
-                            lastAt = now
-                            _state.value = UpdateState.Downloading(
-                                release,
-                                percent.coerceIn(0, 100),
-                                bytes,
-                                total
-                            )
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            return Downloaded(partial.length(), digest.digest().toHex())
-        } finally {
-            runCatching { connection.disconnect() }
-        }
-    }
-
-    private fun feedDigest(input: InputStream, digest: MessageDigest) {
-        val buffer = ByteArray(8 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) return
-            digest.update(buffer, 0, read)
         }
     }
 
@@ -298,14 +247,13 @@ object UpdateManager {
         return UpdateChecker.latestFromJson(body, BuildConfig.VERSION_NAME)
     }
 
-    private fun open(url: String, rangeFrom: Long = 0L): HttpURLConnection =
+    private fun open(url: String): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "YuqiPortal/${BuildConfig.VERSION_NAME}")
             setRequestProperty("Accept", "application/vnd.github+json")
-            if (rangeFrom > 0L) setRequestProperty("Range", "bytes=$rangeFrom-")
         }
 
     /** 安装包自检：包名、签名都要和本机正在运行的这一份一致，否则不交给安装器。 */
@@ -389,9 +337,6 @@ object UpdateManager {
     }
 
     private data class Downloaded(val size: Long, val sha256: String)
-
-    private fun ByteArray.toHex(): String =
-        joinToString("") { String.format(java.util.Locale.US, "%02x", it) }
 
     private fun readableError(error: Throwable): String = when (error) {
         is java.net.UnknownHostException -> "网络不可用，检查更新失败"
