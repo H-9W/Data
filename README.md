@@ -5,6 +5,7 @@
 **把手机热点变成可管理、可审计的访客网络入口**
 
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
+![Version](https://img.shields.io/badge/version-1.5.1-0F766E)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -31,9 +32,9 @@
 <div align="center">
   <img src="docs/screenshots/v15-main.png" width="240" alt="实时页（v1.5 真机截图）">
   <img src="docs/screenshots/v15-settings.png" width="240" alt="设置页（v1.5 真机截图）">
-  <img src="docs/screenshots/v15-about.png" width="240" alt="关于与本次更新（v1.5 真机截图）">
+  <img src="docs/screenshots/v151-about.png" width="240" alt="关于与在线更新（v1.5.1 真机截图）">
   <img src="docs/screenshots/v132-portal-pc.png" width="240" alt="PC 端门户（v1.3.2 桌面渲染）">
-  <p><sub>实时 · 设置 · 关于与本次更新 · PC 端门户（v1.5：密码 PBKDF2 加盐、备份关闭、协程兜底与设置页拆分）</sub></p>
+  <p><sub>实时 · 设置 · 关于与在线更新 · PC 端门户（v1.5.1：GitHub 版本对比、应用内下载与直接安装）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -166,6 +167,7 @@ flowchart LR
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.5.1 | 在 1.5 基础上新增应用内在线更新，并把几处交互细节收紧：启动时异步读取 GitHub Releases（`api.github.com/repos/H-9W/Data/releases`）与本机 `BuildConfig.VERSION_NAME` 比对，版本号按数字逐段比较（`1.5.1 > 1.5`、`1.10 > 1.9`），草稿与预发布版本跳过，字段缺失或格式不对的条目只跳过单条，不会让整次检查失败；发现新版后在任意页面弹一次提示（可选「稍后」，同一版本不再重复打扰），「关于」页新增「在线更新」卡片可随时手动检查、看进度、重试；下载在本应用内完成，`HttpURLConnection` 8 秒超时，边下边按「2% 或 200ms」节流刷新百分比与已下/总大小，可退回后台继续，先写 `.part` 临时文件再改名，失败只删临时文件、已下好的同版本同大小安装包下次直接复用；下载完成用已有的 `FileProvider`（`cache/update/` 已加入 `file_paths.xml`）把 APK 授权给系统安装器，`ACTION_VIEW` + `application/vnd.android.package-archive` 直接安装，不跳浏览器、不用自己去仓库翻包；新声明 `REQUEST_INSTALL_PACKAGES`，安装前用 `canRequestPackageInstalls()` 判断「安装未知应用」，未开启时按钮直接变成「去允许安装」并跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES`；检查失败静默（自动检查不打扰，手动检查才在卡片里给出可重试原因）；`Json` 补了不依赖第三方库的极简解析（对象 / 数组 / 字符串转义 / 数字），新增 `UpdateCheckerTest` 覆盖版本比较与脏数据；单测 83 → 88 条 / 16 套全绿，Lint 仍 0 error；版本 1.5.1 / versionCode 30 |
 | v1.5 | 在 1.4 基础上做安全、稳定与整体结构重构，允许第三方检测参与：① 安全——上网密码从「无盐 sha256」换成 PBKDF2-HMAC-SHA256（16 字节随机盐、120000 次迭代、256 位派生），比较一律 `MessageDigest.isEqual` 常量时间，旧格式哈希校验通过后就地自动升级，用户不必重设密码；`AndroidManifest` 关掉 `allowBackup` 并新增 `dataExtractionRules` 排除 SharedPreferences / 文件 / 数据库，密码哈希、已放行设备与设备别名不再随云备份和换机迁移流出；门户响应补齐 `Content-Security-Policy`（`default-src 'self'`、`frame-ancestors 'none'`、`base-uri` / `form-action 'self'`）、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与 `Permissions-Policy`，门户页只允许同源脚本与内联样式且不能被任何站点嵌套；`/api/request` 接入与登录同一套窗口限流（同 IP 60 秒 6 次），反复刷「待审批」不会再顶满待办列表；设备名写入 `approved_devices` / `device_aliases` 前清洗 ISO 控制字符并截到 32 字，避免 `\u0001` 分隔符被名字破坏；② 稳定——`CoroutineScope` 补 `CoroutineExceptionHandler`，后台协程漏出的异常只写运行日志，不再落进默认未捕获处理器把整个进程带走；轮询整轮（含取间隔与 `delay`）包进兜底并拆出 `pollLoop()` / `nextInterval()`，偶发异常不会让界面停在最后一帧；新增 `CrashLog` 挂默认未捕获异常处理器，把上次闪退的时间、线程与 6 帧调用栈写进 `files/last-crash.txt`，下次启动读进「运行日志」并删除，不必再连电脑抓 logcat；新设备通知补 `POST_NOTIFICATIONS` 检查；③ 结构——设置页 1952 行拆成 `SettingsScreen`（设置与二级页容器）、`ExportPage`（导出与 HTML 预览）、`AboutPage`（关于与版本历史）三个文件，`SubPage` / `InfoRow` 改 `internal` 复用；UA 解析抽 `DeviceUa`、登录限流抽 `LoginGuard`（窗口过期清理 + `maxTracked` 上限）、本机 IPv4 枚举与 10 秒缓存抽 `SelfIpProvider`（`cachedAt` 可空以修复首次调用被判过期）、门户 JSON 抽 `PortalPayloads` 并用自研 `Json.obj` 取代 `org.json`（JVM 单测不再需要桩实现）；单测 68 → 83 条 / 15 套全绿；④ 第三方检测——引入 Android Lint 做全量静态检查，把它报出的 1 error + 12 warning（`MissingPermission`、`ExportedContentProvider`、`ObsoleteSdkInt`、`ModifierParameter` 等）修到 0 error；真机（peridot / Android 16）冷启动 271 / 241 / 243ms，滑动 908 帧 1 janky（0.11%）、99 分位 14ms；依赖升级受本机网络限制（`dl.google.com` 与 Maven Central 均拉不到新 AAR），本次保留 1.4 的 compose-bom 2024.12.01 / core-ktx 1.15.0 / activity-compose 1.9.3 / lifecycle 2.8.7；版本 1.5 / versionCode 29 |
 | v1.4 | 在 1.3.5 基础上只做修复、优化、流畅与稳定，不加新功能：门户 HTTP 服务从「来一个连接开一个线程」的 `CachedThreadPool` 改成固定 8 个工作线程 + 32 个排队位的有界池，被扫描器、抓包工具连续连点也不会堆出上百个线程拖慢整机，队列满时直接断开让客户端退避；`start()` 绑定端口失败也不再漏掉已创建的 `ServerSocket`，`stop()` 幂等关池并在下次启动时重建；内置 DNS 把「已放行设备的上游转发」从接收循环里拆到 4 线程、队列 32 的独立线程池（接收循环只做分包与门户应答，一条 1.1 秒的上游超时不再堵住所有设备），上游 UDP socket 改为按线程复用不再每次查询新建，全部上游失败仍回落门户应答；设备状态缓存把「内容 + 时间戳」两个 `@Volatile` 字段合成一个不可变 `CachedState`，消除读到「新时间戳配旧内容」的竞态，设备离开时同步回收计数基线 `baselineUp/baselineDown`，长时间运行不会越攒越多；采样循环在门户未运行且无在线设备时用 `maxOf(用户间隔, 3.5s)` 跑，前台空转不再按 1~2 秒抢 `su`；每轮状态写入前用 `UiState.sameContentAs` 比较（忽略 `lastSampleAt` 与每台设备的 `lastSeen`），内容一致就保持原对象不写状态，Compose 不会被无意义的刷新叫醒；升级前只存了文件引用的老记录，导出页「上次导出的报告」按引用反查 `DISPLAY_NAME` / `RELATIVE_PATH`，不再露出一长串 `content://media/...`；版本 1.4 / versionCode 28 |
 | v1.3.5 | 在 1.3.4 基础上做导出与报告的可靠性修复：真机上点「导出为 HTML」后应用直接退回桌面（生成与写盘之间没有任何兜底，异常会冒泡到 Compose 协程把进程带走），现在报告生成与写入全程 `runCatching`，出错只在「导出失败」卡里显示原因并给出重试提示，不会再静默丢界面；导出完成卡新增「用其他应用打开」，直接交给浏览器或聊天工具，Android 10 以下通过 `FileProvider`（authority `${applicationId}.files`，只暴露 `exports/`）临时授权；报告文件名改中文（`域启报告-年月日-时分秒.html`），下载目录里一眼可辨；报告内为本机设备加「本机」标、顶部写明统计起点，避免把本机流量当成访客流量；导出完成卡显示文件大小；版本 1.3.5 / versionCode 27 |
@@ -193,6 +195,7 @@ flowchart LR
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.5.1 | `Yuqi-Portal-v1.5.1.apk` |
 | v1.5 | `Yuqi-Portal-v1.5.apk` |
 | v1.4 | `Yuqi-Portal-v1.4.apk` |
 | v1.3.5 | `Yuqi-Portal-v1.3.5.apk` |

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 1.3.5：只暴露导出目录，供「用其他应用打开报告」时临时授权 -->
+<!-- 1.3.5：只暴露导出目录，供「用其他应用打开报告」时临时授权；1.5.1 增加更新包缓存目录 -->
 <paths>
     <external-files-path name="exports" path="exports/" />
+    <cache-path name="update" path="update/" />
 </paths>

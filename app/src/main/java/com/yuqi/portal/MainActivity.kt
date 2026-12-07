@@ -103,10 +103,12 @@ import com.yuqi.portal.core.PortalController
 import com.yuqi.portal.service.PortalService
 import com.yuqi.portal.ui.components.PrimaryAction
 import com.yuqi.portal.ui.components.SoftButton
+import com.yuqi.portal.ui.components.UpdatePrompt
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.ui.screens.DashboardScreen
 import com.yuqi.portal.ui.screens.DevicesScreen
 import com.yuqi.portal.ui.screens.SettingsScreen
+import com.yuqi.portal.update.UpdateManager
 import com.yuqi.portal.ui.theme.YuqiPortalTheme
 import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.yuqiBackgroundBrush
@@ -118,6 +120,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // init() 内部全部是 IO 线程任务：主线程只做一次对象获取，首帧不被任何 su / dumpsys 阻塞
         PortalController.get(this).init()
+        // 1.5.1：启动后异步问一次 GitHub Releases，失败静默（不打扰正在用热点的人）
+        UpdateManager.check(this, auto = true)
         setContent {
             YuqiPortalTheme {
                 PortalApp(controller = PortalController.get(this))
@@ -257,6 +261,9 @@ private fun PortalApp(controller: PortalController) {
                 onLater = controller::dismissNewDevice
             )
         }
+
+        // 1.5.1：自动检查到新版本时，在任何页面都能就地提示、下载、安装
+        UpdatePrompt()
     }
 }
 

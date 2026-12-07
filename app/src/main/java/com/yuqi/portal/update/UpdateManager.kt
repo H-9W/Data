@@ -1,0 +1,250 @@
+package com.yuqi.portal.update
+
+import android.content.Context
+import android.util.Log
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.yuqi.portal.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** 应用内自更新状态机。界面只读这个 StateFlow，不直接摸网络与文件。 */
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class UpToDate(val checkedAt: Long) : UpdateState
+    data class Available(val release: UpdateRelease) : UpdateState
+    data class Downloading(val release: UpdateRelease, val progress: Int, val bytes: Long, val total: Long) : UpdateState
+    data class Ready(val release: UpdateRelease, val path: String, val size: Long) : UpdateState
+    data class Failed(val message: String, val release: UpdateRelease? = null) : UpdateState
+}
+
+/**
+ * 1.5.1：在线更新（检查 → 下载 → 拉起系统安装器），全程不跳浏览器。
+ *
+ * 设计取舍：
+ * - 检查与下载都在自己的 IO 协程里跑，异常统一兜底并落到 [UpdateState.Failed]，不会冒到 UI；
+ * - 下载进度按「2% 或 200ms」节流后再写状态，避免每读一块就让 Compose 重组一次；
+ * - 安装走已有的 FileProvider（`${applicationId}.files`），把 `cache/update/` 里下载好的 APK
+ *   临时授权给系统安装器，用完即止，不需要存储权限；
+ * - 已经下过同名同大小的包就直接复用，断网重试不必从头再下。
+ */
+object UpdateManager {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val state: StateFlow<UpdateState> = _state.asStateFlow()
+
+    @Volatile
+    private var activeJob: Job? = null
+
+    /** 检查是否有新版本。[auto] 为 true 时（启动自动检查）失败不打扰用户。 */
+    fun check(context: Context, auto: Boolean = false) {
+        val current = _state.value
+        if (current is UpdateState.Checking || current is UpdateState.Downloading) return
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _state.value = UpdateState.Checking
+            val result = runCatching { fetchLatest(context) }
+            val next = result.fold(
+                onSuccess = { release ->
+                    if (release == null) UpdateState.UpToDate(System.currentTimeMillis())
+                    else UpdateState.Available(release)
+                },
+                onFailure = { error ->
+                    if (auto) UpdateState.Idle
+                    else UpdateState.Failed(readableError(error))
+                }
+            )
+            runCatching {
+                when (val settled = next) {
+                    is UpdateState.Available -> Log.i(TAG, "发现新版本 ${settled.release.version}")
+                    is UpdateState.UpToDate -> Log.i(TAG, "已是最新版本 ${BuildConfig.VERSION_NAME}")
+                    is UpdateState.Failed -> Log.w(TAG, "检查失败：${settled.message}")
+                    else -> Unit
+                }
+            }
+            _state.value = next
+        }
+    }
+
+    /** 下载新版本到 `cache/update/`。 */
+    fun download(context: Context, release: UpdateRelease) {
+        if (_state.value is UpdateState.Downloading) return
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            val dir = updateDir(context)
+            runCatching { dir.mkdirs() }
+            val target = File(dir, "Yuqi-Portal-v${release.version}.apk")
+            // 复用上次已下完的包：大小对得上就不再重下
+            if (target.isFile && target.length() > MIN_APK_BYTES &&
+                release.apkSize > 0 && target.length() == release.apkSize
+            ) {
+                _state.value = UpdateState.Ready(release, target.absolutePath, target.length())
+                return@launch
+            }
+
+            val partial = File(dir, "${target.name}.part")
+            runCatching { partial.delete() }
+            _state.value = UpdateState.Downloading(release, 0, 0L, release.apkSize)
+
+            val result = runCatching {
+                val connection = open(release.apkUrl)
+                try {
+                    val total = connection.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
+                    connection.inputStream.use { input ->
+                        partial.outputStream().use { output ->
+                            var bytes = 0L
+                            var lastPercent = -1
+                            var lastAt = 0L
+                            val buffer = ByteArray(8 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                bytes += read
+                                val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
+                                val now = SystemClock.elapsedRealtime()
+                                if (percent != lastPercent || now - lastAt > 200) {
+                                    lastPercent = percent
+                                    lastAt = now
+                                    _state.value = UpdateState.Downloading(
+                                        release,
+                                        percent.coerceIn(0, 100),
+                                        bytes,
+                                        total
+                                    )
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+                    partial.length()
+                } finally {
+                    runCatching { connection.disconnect() }
+                }
+            }
+
+            result.fold(
+                onSuccess = { size ->
+                    if (size < MIN_APK_BYTES) {
+                        runCatching { partial.delete() }
+                        _state.value = UpdateState.Failed("下载内容不是有效的安装包（${size} 字节）", release)
+                    } else {
+                        runCatching { if (target.exists()) target.delete() }
+                        val moved = runCatching { partial.renameTo(target) }.getOrDefault(false)
+                        if (!moved) {
+                            _state.value = UpdateState.Failed("保存安装包失败，请检查存储空间", release)
+                        } else {
+                            _state.value = UpdateState.Ready(release, target.absolutePath, target.length())
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    runCatching { partial.delete() }
+                    _state.value = UpdateState.Failed(readableError(error), release)
+                }
+            )
+        }
+    }
+
+    /**
+     * 拉起系统安装器安装已下载的包。
+     * 返回 false 表示还没下好；真正能否安装由系统「允许安装未知来源」决定（见 [canInstall]）。
+     */
+    fun install(context: Context): Boolean {
+        val ready = _state.value as? UpdateState.Ready ?: return false
+        val file = File(ready.path)
+        if (!file.isFile) {
+            _state.value = UpdateState.Failed("安装包已丢失，请重新下载", ready.release)
+            return false
+        }
+        return runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrElse {
+            _state.value = UpdateState.Failed("无法拉起系统安装器：${it.message ?: it.javaClass.simpleName}", ready.release)
+            false
+        }
+    }
+
+    /** 是否已允许「安装未知应用」。Android 8 以下无需该项权限。 */
+    fun canInstall(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) true
+        else runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+
+    /** 跳系统设置让用户为本应用打开「安装未知应用」。 */
+    fun openInstallPermission(context: Context) {
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    /** 用户选择「稍后」，收起提示但不丢掉已下载好的包。 */
+    fun dismiss() {
+        _state.value = when (val current = _state.value) {
+            is UpdateState.Available -> UpdateState.Idle
+            else -> current
+        }
+    }
+
+    /** 界面进入设置页时手动重试。 */
+    fun retry(context: Context) {
+        val failed = _state.value as? UpdateState.Failed
+        if (failed?.release != null) download(context, failed.release) else check(context)
+    }
+
+    private fun fetchLatest(context: Context): UpdateRelease? {
+        val connection = open(UpdateChecker.RELEASES_API)
+        val body = try {
+            connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        } finally {
+            runCatching { connection.disconnect() }
+        }
+        return UpdateChecker.latestFromJson(body, BuildConfig.VERSION_NAME)
+    }
+
+    private fun open(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "YuqiPortal/${BuildConfig.VERSION_NAME}")
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
+
+    private fun updateDir(context: Context): File = File(context.cacheDir, "update")
+
+    private fun readableError(error: Throwable): String = when (error) {
+        is java.net.UnknownHostException -> "网络不可用，检查更新失败"
+        is java.net.SocketTimeoutException -> "连接 GitHub 超时，请稍后重试"
+        else -> "更新失败：${error.message ?: error.javaClass.simpleName}"
+    }
+
+    private const val TIMEOUT_MS = 8_000
+    private const val MIN_APK_BYTES = 500 * 1024L
+    private const val TAG = "YQUpdate"
+}

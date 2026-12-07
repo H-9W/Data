@@ -102,6 +102,7 @@ import com.yuqi.portal.ui.components.IconTile
 import com.yuqi.portal.ui.components.PageHeader
 import com.yuqi.portal.ui.components.PrimaryAction
 import com.yuqi.portal.ui.components.SectionCard
+import com.yuqi.portal.ui.components.UpdateCard
 import com.yuqi.portal.ui.components.SectionTitle
 import com.yuqi.portal.ui.components.SegmentedPill
 import com.yuqi.portal.ui.components.SettingRow
@@ -158,18 +159,20 @@ internal fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.5 在 1.4 基础上专做安全、稳定与整体结构重构")
+                SectionTitle(title = "本次更新", subtitle = "v1.5.1 在 1.5 基础上加了应用内在线更新，并顺手修掉几处细节")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("上网密码不再直接存哈希：改成加随机盐的 PBKDF2 慢哈希，库被拿走也难反推；老版本的无盐哈希在你下次登录时自动换成新格式，不用重新设密码")
-                UpdateLine("关掉备份与换机迁移：密码哈希、已放行设备、设备别名不再随云备份或换机流出，换机只会带走安装包本身")
-                UpdateLine("门户网页补齐安全响应头：加内容安全策略、禁止被任何站点嵌套、不向外部泄露来源地址；页面本身仍只用同源脚本")
-                UpdateLine("申请放行也纳入限流：同一台设备 60 秒内最多提交 6 次，反复刷「待审批」不会再把待办列表顶满")
-                UpdateLine("后台任务统一兜底：原来是任何一个后台协程抛出异常就可能整进程闪退，现在异常只记一条运行日志；轮询整轮也包括在内，偶发异常不会再让界面停在那不动")
-                UpdateLine("闪退留痕：上次异常退出的时间、线程与调用栈会写进「运行日志」，下次打开应用就能自己看到原因，不必再连电脑抓 logcat")
-                UpdateLine("设置页从近两千行拆成设置、导出、关于三个文件，单文件只留一类职责，改动和定位都更快")
-                UpdateLine("新设备通知补上 Android 13 通知权限检查：没授权就不再发一条注定被系统丢掉的通知")
-                UpdateLine("引入 Android Lint 做静态检测，把它报出的错误全部修掉；单元测试从 68 条加到 83 条")
+                UpdateLine("新增「在线更新」：直接对比 GitHub Releases 的版本号与本机版本，有新版就在应用内提示，不再让你自己去仓库翻包")
+                UpdateLine("启动时自动检查一次；发现新版本当场弹窗，可以选「稍后」，同一个版本不会反复打扰")
+                UpdateLine("下载全程在应用内完成：显示百分比与已下/总大小，可退回后台继续下；下完直接拉起系统安装器，不跳浏览器、不去仓库手动找")
+                UpdateLine("安装包按「版本 + 大小」复用：已经下好过同一版本，再点安装就不再重下；下载中断只丢临时文件，重试从头来不会留残包")
+                UpdateLine("安装前先看「安装未知应用」权限，没开启时按钮直接变成「去允许安装」，省得点了没反应")
+                UpdateLine("版本比较按数字逐段比（1.5.1 > 1.5、1.10 > 1.9），GitHub 上的草稿与预发布版本自动跳过，脏数据只跳过单条不会让整次检查失败")
+                UpdateLine("检查失败不打扰：启动时的自动检查失败就不提示，手动检查才在卡片里给出可重试的原因")
             }
+        }
+
+        item(key = "update-check") {
+            UpdateCard()
         }
 
         item(key = "repo") {
@@ -226,6 +229,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.1", "应用内在线更新：对比 GitHub Releases、自动提示、应用内下载并直接安装、安装包复用与未知来源权限引导；版本数字逐段比较、跳过草稿与预发布；新增 Json 解析与更新逻辑单测")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5", "密码改 PBKDF2 加盐并自动升级旧哈希、关闭备份与换机迁移、门户补 CSP 与防嵌套头、申请放行限流、后台协程与轮询统一兜底、闪退写进运行日志、设置页拆成三个文件、Lint 全清零、单测 83 条")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.4", "线程池与队列有界不再无限开线程、DNS 异步转发不堵接收循环、状态缓存去竞态与基线回收、内容不变不写状态、空转降频、旧导出记录标签反查")
