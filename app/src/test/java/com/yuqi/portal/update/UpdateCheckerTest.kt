@@ -1,6 +1,7 @@
 package com.yuqi.portal.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,7 +36,7 @@ class UpdateCheckerTest {
             "body": "在线更新\n---\n- 应用内检查并安装",
             "assets": [
               {"name": "checksums.txt", "size": 120, "browser_download_url": "https://example.com/checksums.txt"},
-              {"name": "Yuqi-Portal-v1.5.1.apk", "size": 1500000, "browser_download_url": "https://example.com/v1.5.1.apk"}
+              {"name": "Yuqi-Portal-v1.5.1.apk", "size": 1500000, "digest": "sha256:ABC123", "browser_download_url": "https://example.com/v1.5.1.apk"}
             ]
           },
           {
@@ -98,5 +99,15 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.parse("not json").isEmpty())
         assertTrue(UpdateChecker.parse("{}\n}").isEmpty())
         assertTrue(UpdateChecker.parse("""[{"tag_name":"v1.0"}]""").isEmpty())
+    }
+
+    @Test
+    fun digestIsParsedAndCheckedCaseInsensitively() {
+        val latest = UpdateChecker.latest(UpdateChecker.parse(releasesJson), "1.5")
+        assertTrue(latest?.digest == "sha256:ABC123")
+        assertTrue(UpdateChecker.matchesDigest("sha256:abc123", "ABC123"))
+        assertTrue(UpdateChecker.matchesDigest("sha256:abc123", "abc123"))
+        assertTrue(UpdateChecker.matchesDigest("", "anything"))
+        assertFalse(UpdateChecker.matchesDigest("sha256:abc123", "abc124"))
     }
 }

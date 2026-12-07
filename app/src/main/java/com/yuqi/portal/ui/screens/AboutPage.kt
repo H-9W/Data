@@ -159,15 +159,14 @@ internal fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.5.1 在 1.5 基础上加了应用内在线更新，并顺手修掉几处细节")
+                SectionTitle(title = "本次更新", subtitle = "v1.5.2 只做在线更新的加固与细节修正，不加新功能")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("新增「在线更新」：直接对比 GitHub Releases 的版本号与本机版本，有新版就在应用内提示，不再让你自己去仓库翻包")
-                UpdateLine("启动时自动检查一次；发现新版本当场弹窗，可以选「稍后」，同一个版本不会反复打扰")
-                UpdateLine("下载全程在应用内完成：显示百分比与已下/总大小，可退回后台继续下；下完直接拉起系统安装器，不跳浏览器、不去仓库手动找")
-                UpdateLine("安装包按「版本 + 大小」复用：已经下好过同一版本，再点安装就不再重下；下载中断只丢临时文件，重试从头来不会留残包")
-                UpdateLine("安装前先看「安装未知应用」权限，没开启时按钮直接变成「去允许安装」，省得点了没反应")
-                UpdateLine("版本比较按数字逐段比（1.5.1 > 1.5、1.10 > 1.9），GitHub 上的草稿与预发布版本自动跳过，脏数据只跳过单条不会让整次检查失败")
-                UpdateLine("检查失败不打扰：启动时的自动检查失败就不提示，手动检查才在卡片里给出可重试的原因")
+                UpdateLine("自动检查加了 2 小时节流：GitHub 未登录接口每小时只有 60 次额度，反复冷启动不会把自己查成限流；手动点「检查更新」不受影响")
+                UpdateLine("下载完成后校验 GitHub 给出的 sha256 摘要（Release 资源带 digest 字段时），对不上直接丢弃，不把可疑的包交给安装器")
+                UpdateLine("下载进度条改成平滑过渡，百分比按 2% 或 200 毫秒节流后不再一格一格硬跳，看着是连续的")
+                UpdateLine("缓存只留最新一份安装包：下完自动清掉旧版本 APK 与残留的 .part 临时文件，长期使用缓存目录不会越攒越大")
+                UpdateLine("修掉「已下载」文案末尾多出来的逗号，同时让按钮文案与「安装未知应用」的真实状态一致")
+                UpdateLine("安装包被删除、摘要不符、存储写入失败都给出了具体原因与重试入口，不会停在最后一帧没反应")
             }
         }
 
@@ -229,6 +228,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.2", "在线更新加固：自动检查 2 小时节流、下载后校验 GitHub sha256 摘要、进度条平滑过渡、只保留最新安装包、失败文案与重试细化")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.1", "应用内在线更新：对比 GitHub Releases、自动提示、应用内下载并直接安装、安装包复用与未知来源权限引导；版本数字逐段比较、跳过草稿与预发布；新增 Json 解析与更新逻辑单测")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5", "密码改 PBKDF2 加盐并自动升级旧哈希、关闭备份与换机迁移、门户补 CSP 与防嵌套头、申请放行限流、后台协程与轮询统一兜底、闪退写进运行日志、设置页拆成三个文件、Lint 全清零、单测 83 条")

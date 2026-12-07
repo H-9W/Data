@@ -1,6 +1,7 @@
 package com.yuqi.portal.update
 
 import com.yuqi.portal.util.Json
+import java.util.Locale
 
 /** GitHub 上的一条 Release（只保留自更新用得到的字段）。 */
 data class UpdateRelease(
@@ -9,7 +10,9 @@ data class UpdateRelease(
     val apkUrl: String,
     val apkSize: Long,
     val notes: String,
-    val pageUrl: String
+    val pageUrl: String,
+    /** 资源摘要，形如 `sha256:xxxx`；老版本接口可能没有，为空表示不校验。 */
+    val digest: String = ""
 )
 
 /**
@@ -63,6 +66,17 @@ object UpdateChecker {
 
     fun isNewer(candidate: String, current: String): Boolean = compare(candidate, current) > 0
 
+    /**
+     * 1.5.2：校验 GitHub 给出的资源摘要（形如 `sha256:xxxx`）。
+     * 接口没给摘要（老版本字段为空）时返回 true —— 这类情况由系统安装器做签名比对兜底。
+     */
+    fun matchesDigest(digest: String, actualHex: String): Boolean {
+        if (digest.isBlank()) return true
+        val expected = digest.substringAfter(':', digest).trim().lowercase(Locale.US)
+        if (expected.isEmpty()) return true
+        return expected == actualHex.trim().lowercase(Locale.US)
+    }
+
     private fun parts(version: String): List<Int> =
         normalizeVersion(version)
             ?.split('.')
@@ -93,7 +107,8 @@ object UpdateChecker {
             apkUrl = url,
             apkSize = (apk["size"] as? Number)?.toLong() ?: 0L,
             notes = (item["body"] as? String)?.trim().orEmpty(),
-            pageUrl = (item["html_url"] as? String).orEmpty()
+            pageUrl = (item["html_url"] as? String).orEmpty(),
+            digest = (apk["digest"] as? String)?.trim().orEmpty()
         )
     }
 }

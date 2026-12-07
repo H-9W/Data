@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import com.yuqi.portal.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,14 +55,17 @@ object UpdateManager {
     @Volatile
     private var activeJob: Job? = null
 
-    /** 检查是否有新版本。[auto] 为 true 时（启动自动检查）失败不打扰用户。 */
+    /** 检查是否有新版本。[auto] 为 true 时（启动自动检查）失败不打扰用户，且 2 小时内不重复查。 */
     fun check(context: Context, auto: Boolean = false) {
         val current = _state.value
         if (current is UpdateState.Checking || current is UpdateState.Downloading) return
+        // 1.5.2：GitHub 未登录接口有速率限制，冷启动太频繁会把自己限掉，自动检查做 2 小时节流
+        if (auto && recentlyChecked(context)) return
         activeJob?.cancel()
         activeJob = scope.launch {
             _state.value = UpdateState.Checking
             val result = runCatching { fetchLatest(context) }
+            if (result.isSuccess) markChecked(context)
             val next = result.fold(
                 onSuccess = { release ->
                     if (release == null) UpdateState.UpToDate(System.currentTimeMillis())
@@ -107,6 +112,7 @@ object UpdateManager {
                 val connection = open(release.apkUrl)
                 try {
                     val total = connection.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
                     connection.inputStream.use { input ->
                         partial.outputStream().use { output ->
                             var bytes = 0L
@@ -117,6 +123,7 @@ object UpdateManager {
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
                                 bytes += read
                                 val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
                                 val now = SystemClock.elapsedRealtime()
@@ -134,23 +141,28 @@ object UpdateManager {
                             output.flush()
                         }
                     }
-                    partial.length()
+                    Downloaded(partial.length(), digest.digest().toHex())
                 } finally {
                     runCatching { connection.disconnect() }
                 }
             }
 
             result.fold(
-                onSuccess = { size ->
-                    if (size < MIN_APK_BYTES) {
+                onSuccess = { downloaded ->
+                    if (downloaded.size < MIN_APK_BYTES) {
                         runCatching { partial.delete() }
-                        _state.value = UpdateState.Failed("下载内容不是有效的安装包（${size} 字节）", release)
+                        _state.value = UpdateState.Failed("下载内容不是有效的安装包（${downloaded.size} 字节）", release)
+                    } else if (!UpdateChecker.matchesDigest(release.digest, downloaded.sha256)) {
+                        // 1.5.2：GitHub 给了 sha256 摘要就一定要对上，防止中途被替换
+                        runCatching { partial.delete() }
+                        _state.value = UpdateState.Failed("安装包摘要与 GitHub 记录不一致，已丢弃", release)
                     } else {
                         runCatching { if (target.exists()) target.delete() }
                         val moved = runCatching { partial.renameTo(target) }.getOrDefault(false)
                         if (!moved) {
                             _state.value = UpdateState.Failed("保存安装包失败，请检查存储空间", release)
                         } else {
+                            runCatching { pruneOldPacks(context, keep = target.name) }
                             _state.value = UpdateState.Ready(release, target.absolutePath, target.length())
                         }
                     }
@@ -189,15 +201,14 @@ object UpdateManager {
         }
     }
 
-    /** 是否已允许「安装未知应用」。Android 8 以下无需该项权限。 */
+    /** 是否已允许「安装未知应用」。 */
     fun canInstall(context: Context): Boolean =
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) true
-        else runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
 
     /** 跳系统设置让用户为本应用打开「安装未知应用」。 */
     fun openInstallPermission(context: Context) {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
+            data = "package:${context.packageName}".toUri()
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
@@ -238,6 +249,34 @@ object UpdateManager {
 
     private fun updateDir(context: Context): File = File(context.cacheDir, "update")
 
+    private fun updatePrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("yq_update", Context.MODE_PRIVATE)
+
+    private fun recentlyChecked(context: Context): Boolean =
+        System.currentTimeMillis() - updatePrefs(context).getLong(KEY_LAST_CHECK, 0L) < AUTO_CHECK_INTERVAL_MS
+
+    private fun markChecked(context: Context) {
+        runCatching {
+            updatePrefs(context).edit { putLong(KEY_LAST_CHECK, System.currentTimeMillis()) }
+        }
+    }
+
+    /** 只留最新一份安装包，其余旧包与残留的 `.part` 一并清掉，缓存目录不会越用越大。 */
+    private fun pruneOldPacks(context: Context, keep: String) {
+        val dir = updateDir(context)
+        dir.listFiles()?.forEach { file ->
+            if (file.name == keep) return@forEach
+            if (file.name.endsWith(".apk") || file.name.endsWith(".part")) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private data class Downloaded(val size: Long, val sha256: String)
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { String.format(java.util.Locale.US, "%02x", it) }
+
     private fun readableError(error: Throwable): String = when (error) {
         is java.net.UnknownHostException -> "网络不可用，检查更新失败"
         is java.net.SocketTimeoutException -> "连接 GitHub 超时，请稍后重试"
@@ -246,5 +285,7 @@ object UpdateManager {
 
     private const val TIMEOUT_MS = 8_000
     private const val MIN_APK_BYTES = 500 * 1024L
+    private const val KEY_LAST_CHECK = "last_check_at"
+    private const val AUTO_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000L
     private const val TAG = "YQUpdate"
 }

@@ -1,6 +1,8 @@
 package com.yuqi.portal.ui.components
 
 import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -94,8 +96,13 @@ fun UpdateCard(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.titleSmall
                 )
                 Spacer(Modifier.height(8.dp))
+                val smooth by animateFloatAsState(
+                    targetValue = if (current.progress >= 0) current.progress / 100f else 0f,
+                    animationSpec = tween(280),
+                    label = "update-progress"
+                )
                 LinearProgressIndicator(
-                    progress = { if (current.progress >= 0) current.progress / 100f else 0f },
+                    progress = { smooth },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -176,8 +183,13 @@ fun UpdatePrompt() {
             title = { Text("正在下载 v${release.version}") },
             text = {
                 Column {
+                    val smooth by animateFloatAsState(
+                        targetValue = if (current.progress >= 0) current.progress / 100f else 0f,
+                        animationSpec = tween(280),
+                        label = "update-dialog-progress"
+                    )
                     LinearProgressIndicator(
-                        progress = { if (current.progress >= 0) current.progress / 100f else 0f },
+                        progress = { smooth },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
@@ -194,7 +206,7 @@ fun UpdatePrompt() {
             title = { Text("v${release.version} 已下载") },
             text = {
                 Column {
-                    Caption("安装包 ${formatSize(current.size)} 已存到应用缓存，" + installHint(context))
+                    Caption("安装包 ${formatSize(current.size)} 已下载完成" + installHint(context))
                 }
             },
             confirmButton = {
@@ -272,7 +284,7 @@ private fun downloadText(state: UpdateState.Downloading): String {
 }
 
 private fun installHint(context: Context): String =
-    if (UpdateManager.canInstall(context)) "" else "，需要先允许本应用「安装未知应用」"
+    if (UpdateManager.canInstall(context)) "" else "，请先允许「安装未知应用」"
 
 private fun formatSize(bytes: Long): String {
     if (bytes <= 0) return "0 B"
