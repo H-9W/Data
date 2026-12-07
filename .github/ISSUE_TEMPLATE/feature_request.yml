@@ -1,0 +1,38 @@
+name: 功能建议
+description: 提出准入、监控、门户或界面上的改进想法
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 说清使用场景，比直接描述实现方案更有帮助
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你的想法
+      description: 有具体实现思路也可以写在这里
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 你现在的替代做法
+      description: 例如用其他工具、手动执行 iptables 命令等
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: 约束确认
+      options:
+        - label: 这个功能在无 Root（仅 Shizuku）环境下可以降级运行或不影响现有功能
+          required: false
+        - label: 不会引入明显增加 APK 体积的第三方依赖
+          required: false

@@ -1,0 +1,370 @@
+package com.yuqi.portal.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yuqi.portal.BuildConfig
+import com.yuqi.portal.core.ActivationMode
+import com.yuqi.portal.core.PortalController
+import com.yuqi.portal.core.SettingsView
+import com.yuqi.portal.session.AuthMode
+import com.yuqi.portal.ui.components.Caption
+import com.yuqi.portal.ui.components.GitHubMark
+import com.yuqi.portal.ui.components.HairlineDivider
+import com.yuqi.portal.ui.components.IconTile
+import com.yuqi.portal.ui.components.PageHeader
+import com.yuqi.portal.ui.components.PrimaryAction
+import com.yuqi.portal.ui.components.SectionCard
+import com.yuqi.portal.ui.components.SectionTitle
+import com.yuqi.portal.ui.components.SegmentedPill
+import com.yuqi.portal.ui.components.SettingRow
+import com.yuqi.portal.ui.components.SoftButton
+import com.yuqi.portal.ui.components.StatBlock
+import com.yuqi.portal.ui.components.StatusPill
+import com.yuqi.portal.ui.components.statusColors
+import com.yuqi.portal.ui.theme.isDarkSurface
+import com.yuqi.portal.ui.theme.tabNum
+import com.yuqi.portal.util.AppResolver
+import com.yuqi.portal.util.DataExport
+import com.yuqi.portal.util.Formatters
+import kotlinx.coroutines.delay
+import java.io.File
+
+private const val GITHUB_URL = "https://github.com/H-9W/Data"
+private const val GITHUB_REPO = "H-9W/Data"
+
+// ---------------- 关于 ----------------
+
+@Composable
+internal fun AboutPage(onBack: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val colors = statusColors()
+
+    fun openRepo() {
+        runCatching { uriHandler.openUri(GITHUB_URL) }
+            .onFailure { Toast.makeText(context, "没有可用的浏览器打开链接", Toast.LENGTH_SHORT).show() }
+    }
+
+    SubPage(title = "关于", subtitle = "版本说明与使用指引", onBack = onBack) {
+        item(key = "about") {
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(
+                        icon = Icons.Filled.Star,
+                        tint = MaterialTheme.colorScheme.primary,
+                        size = 46.dp,
+                        iconSize = 22.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "域启热点门户", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} · 全新界面设计",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "update") {
+            SectionCard {
+                SectionTitle(title = "本次更新", subtitle = "v1.5 在 1.4 基础上专做安全、稳定与整体结构重构")
+                Spacer(modifier = Modifier.height(10.dp))
+                UpdateLine("上网密码不再直接存哈希：改成加随机盐的 PBKDF2 慢哈希，库被拿走也难反推；老版本的无盐哈希在你下次登录时自动换成新格式，不用重新设密码")
+                UpdateLine("关掉备份与换机迁移：密码哈希、已放行设备、设备别名不再随云备份或换机流出，换机只会带走安装包本身")
+                UpdateLine("门户网页补齐安全响应头：加内容安全策略、禁止被任何站点嵌套、不向外部泄露来源地址；页面本身仍只用同源脚本")
+                UpdateLine("申请放行也纳入限流：同一台设备 60 秒内最多提交 6 次，反复刷「待审批」不会再把待办列表顶满")
+                UpdateLine("后台任务统一兜底：原来是任何一个后台协程抛出异常就可能整进程闪退，现在异常只记一条运行日志；轮询整轮也包括在内，偶发异常不会再让界面停在那不动")
+                UpdateLine("闪退留痕：上次异常退出的时间、线程与调用栈会写进「运行日志」，下次打开应用就能自己看到原因，不必再连电脑抓 logcat")
+                UpdateLine("设置页从近两千行拆成设置、导出、关于三个文件，单文件只留一类职责，改动和定位都更快")
+                UpdateLine("新设备通知补上 Android 13 通知权限检查：没授权就不再发一条注定被系统丢掉的通知")
+                UpdateLine("引入 Android Lint 做静态检测，把它报出的错误全部修掉；单元测试从 68 条加到 83 条")
+            }
+        }
+
+        item(key = "repo") {
+            SectionCard {
+                SectionTitle(title = "开源地址", subtitle = "源码、版本记录与安装包都在 Releases")
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.14f else 0.07f))
+                        .clickable { openRepo() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = GitHubMark,
+                            contentDescription = "打开 GitHub 仓库",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = GITHUB_REPO,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = GITHUB_URL,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = com.yuqi.portal.ui.components.ExternalLinkMark,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        item(key = "history") {
+            SectionCard {
+                SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
+                Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5", "密码改 PBKDF2 加盐并自动升级旧哈希、关闭备份与换机迁移、门户补 CSP 与防嵌套头、申请放行限流、后台协程与轮询统一兜底、闪退写进运行日志、设置页拆成三个文件、Lint 全清零、单测 83 条")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.4", "线程池与队列有界不再无限开线程、DNS 异步转发不堵接收循环、状态缓存去竞态与基线回收、内容不变不写状态、空转降频、旧导出记录标签反查")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.5", "导出全程兜底不再带崩应用、报告可用其他应用打开、报告文件名中文化与本机/统计起点标注")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.4", "清除数据真正归零、本机设备防误删、本机地址缓存、导出页统计起点与更清晰的报告入口")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.3", "应用与包名识别修正、本机热点标识、导出页清除数据与 HTML 应用内预览")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.2", "应用库扩到 330 个、门户 PC 版与电脑名识别、安全中心与实时刷新设置")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3.1", "访问记录收口到设备详情、应用名与包名识别、HTML 数据导出、转义与线程加固")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.3", "设备详情与访问记录、免认证模式、DNS 与门户自检升级、桌面小组件")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.3", "动画双层挂起、速率读数淡入上滑、导航轻点不瞬移、通知按 KB 取整")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.2", "动画按页挂起、图表定高与空态网格、连点防抖、分段越界修复")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2.1", "dock 惯性、分段弹性落位、图表三层动画")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
+                VersionHistoryRow("v1.2", "重做三页与访客门户、自绘流量图、青碧色系主题")
+            }
+        }
+        item(key = "usage") {
+            SectionCard {
+                SectionTitle(title = "使用指引")
+                Spacer(modifier = Modifier.height(10.dp))
+                UsageHeading("快速开始")
+                UsageStep("1", "选择激活方式：Root 授权一次，或用 Shizuku 以 shell 身份读取。")
+                UsageStep("2", "打开系统「个人热点」，等待实时页显示接口与网关。")
+                UsageStep("3", "点击「启动门户」，看到「门户运行中」即表示就绪。")
+                UsageStep("4", "把门户地址或热点名告诉访客，对方连接后自动弹出认证页。")
+                UsageStep("5", "长按桌面空白处 → 添加小组件 →「域启热点门户」，运行状态与速率会常驻桌面。")
+                Spacer(modifier = Modifier.height(12.dp))
+                UsageHeading("访客连不上或不弹认证页")
+                UsageBullet("确认实时页「门户自检」全部为绿。")
+                UsageBullet("让对方关闭「私有 DNS」与 VPN，再断开重连热点。")
+                UsageBullet("仍不弹窗时，让对方在浏览器手动打开门户地址。")
+                UsageBullet("提示「无法连接该网络」多半是上游本身没有网络。")
+                Spacer(modifier = Modifier.height(12.dp))
+                UsageHeading("注意事项")
+                UsageBullet("无 root 时门户仍可访问，但自动弹窗、拦截与流量统计受限。")
+                UsageBullet("系统清理后台会导致门户停止，建议允许本应用后台运行。")
+                UsageBullet("iPhone / iPad 只能识别到设备族，Android 会显示原厂机型名称。")
+            }
+        }
+
+        item(key = "footer") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Caption("域启热点门户 · 仅限已授权的访客使用")
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionHistoryRow(version: String, note: String) {
+    Row(modifier = Modifier.padding(vertical = 5.dp)) {
+        Text(
+            text = version,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(64.dp)
+        )
+        Text(
+            text = note,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+@Composable
+private fun UpdateLine(text: String) {
+    Row(modifier = Modifier.padding(vertical = 3.dp)) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun UsageHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun UsageStep(index: String, text: String) {
+    Row(modifier = Modifier.padding(vertical = 3.dp)) {
+        Text(
+            text = index,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(18.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun UsageBullet(text: String) {
+    Row(modifier = Modifier.padding(vertical = 3.dp)) {
+        Text(
+            text = "·",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(12.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}

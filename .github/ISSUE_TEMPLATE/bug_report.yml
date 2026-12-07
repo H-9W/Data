@@ -1,0 +1,74 @@
+name: Bug 反馈
+description: 反馈准入、门户、流量统计或界面问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先在「设置 → 关于」记下版本号，并确认问题在最新版本 APK 上仍能复现。安全相关问题请不要走这里，见 [SECURITY.md](../blob/main/SECURITY.md)。
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 设置页「关于」里显示的版本号（含 versionCode 更佳）
+      placeholder: v1.5（versionCode 29）
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 机型与系统
+      description: 品牌型号 + Android 版本 + ROM
+      placeholder: 一加 Ace 5 / Android 16 / ColorOS 16
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 激活方式
+      options:
+        - Root（Magisk / KernelSU）
+        - Shizuku
+        - 未激活（受限模式）
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动应用开始，按顺序写清每一步
+      placeholder: |
+        1. 开启个人热点
+        2. 点击「启动门户」
+        3. 访客连接热点后……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 运行日志或截图
+      description: 应用内「设置 → 运行日志」可筛出异常条目；闪退会在下次启动时出现在日志顶部
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 仪表盘「门户自检」的结果、是否开启私有 DNS / VPN 等
+    validations:
+      required: false

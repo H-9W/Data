@@ -1,13 +1,17 @@
 package com.yuqi.portal.service
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.yuqi.portal.MainActivity
 import com.yuqi.portal.core.NewDeviceAlert
 
@@ -18,7 +22,6 @@ object AlertNotifier {
     private const val NOTIFICATION_ID = 2101
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(CHANNEL_ID, "新设备提醒", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -29,7 +32,14 @@ object AlertNotifier {
         manager.createNotificationChannel(channel)
     }
 
+    // 权限已在函数首行显式检查并直接 return，Lint 的数据流不跟踪自定义函数，这里按实际情况豁免
+    @SuppressLint("MissingPermission")
     fun notify(context: Context, alert: NewDeviceAlert) {
+        // 1.5：Android 13+ 未授通知权限时直接不发，避免走到 notify() 里被系统拒绝
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return
         ensureChannel(context)
         val pending = openAppIntent(context)
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)

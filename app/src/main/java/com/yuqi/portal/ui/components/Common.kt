@@ -113,8 +113,8 @@ fun chartColors(): Pair<Color, Color> {
 @Composable
 fun PageHeader(
     title: String,
-    subtitle: String? = null,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     trailing: @Composable (RowScope.() -> Unit)? = null
 ) {
     Row(

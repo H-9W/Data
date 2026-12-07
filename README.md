@@ -4,14 +4,13 @@
 
 **把手机热点变成可管理、可审计的访客网络入口**
 
-![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-7F52FF?logo=kotlin&logoColor=white)
-![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.4-0F766E)
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
+![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 [![Downloads](https://img.shields.io/github/downloads/H-9W/Data/total?color=0F766E)](https://github.com/H-9W/Data/releases)
 
-**[下载最新版 APK](https://github.com/H-9W/Data/releases/latest)** ｜ [功能特性](#功能特性) ｜ [工作原理](#工作原理) ｜ [快速上手](#快速上手) ｜ [常见问题](#常见问题)
+**[下载最新版 APK](https://github.com/H-9W/Data/releases/latest)** ｜ [功能特性](#功能特性) ｜ [工作原理](#工作原理) ｜ [快速上手](#快速上手) ｜ [架构](docs/architecture.md) ｜ [构建](docs/building.md) ｜ [常见问题](#常见问题)
 
 </div>
 
@@ -30,11 +29,11 @@
 ## 界面预览
 
 <div align="center">
-  <img src="docs/screenshots/v14-main.png" width="240" alt="实时页（v1.4 真机截图）">
-  <img src="docs/screenshots/v14-settings.png" width="240" alt="设置页（v1.4 真机截图）">
-  <img src="docs/screenshots/v14-export.png" width="240" alt="导出数据（v1.4 真机截图）">
+  <img src="docs/screenshots/v15-main.png" width="240" alt="实时页（v1.5 真机截图）">
+  <img src="docs/screenshots/v15-settings.png" width="240" alt="设置页（v1.5 真机截图）">
+  <img src="docs/screenshots/v15-about.png" width="240" alt="关于与本次更新（v1.5 真机截图）">
   <img src="docs/screenshots/v132-portal-pc.png" width="240" alt="PC 端门户（v1.3.2 桌面渲染）">
-  <p><sub>实时 · 设置 · 导出数据 · PC 端门户（v1.4：线程池有界、DNS 异步转发、状态去重与空转降频）</sub></p>
+  <p><sub>实时 · 设置 · 关于与本次更新 · PC 端门户（v1.5：密码 PBKDF2 加盐、备份关闭、协程兜底与设置页拆分）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -116,51 +115,13 @@ flowchart LR
 | 热点 | 需在系统设置中开启个人热点 |
 | Root | 可选。已授权时可自动弹窗与拦截；未授权时为受限模式，访客需手动访问门户地址 |
 
-## 技术栈
+## 架构与构建
 
-| 分类 | 选型 |
-| --- | --- |
-| 语言 | Kotlin |
-| UI | Jetpack Compose + Material 3（Compose BOM 2024.12.01） |
-| 架构 | 单 Activity + Controller 状态流（`StateFlow`）+ 前台服务 |
-| 网络 | 内置轻量 HTTP 门户服务，热点网卡与网关探测 |
-| 系统能力 | Root Shell、`iptables` 规则读写、会话与设备流量统计、NetBIOS 名称查询（UDP 137，800ms 超时） |
-| 数据与导出 | 单文件 HTML 报告：Android 10+ 走 `MediaStore` 写入「下载/域启」，10 以下经 `FileProvider` 授权分享；报告可在应用内 WebView 只读预览 |
-| 桌面小组件 | App Widget（RemoteViews）展示运行状态、已连设备数与上下行速率，点击回到应用，随服务状态推送刷新 |
-| 构建 | AGP + Kotlin，`compileSdk 36` / `minSdk 26` |
+整体是**单 Activity + 状态流 + 前台服务**：`PortalController` 汇总每轮采样，下发不可变 `UiState` 快照；前台服务驱动 `iptables` 准入、门户 HTTP、DNS 引导与设备采样；界面只订阅自己需要的切片，不直接调用外部命令。
 
-## 项目结构
-
-```text
-app/src/main/
-├── assets/portal/index.html          # 访客门户页面（手机单列 / PC 宽屏两套布局）
-├── java/com/yuqi/portal/
-│   ├── MainActivity.kt               # 应用入口与标签导航
-│   ├── core/                         # 状态、热点探测、Root / Shizuku、设置存储
-│   ├── firewall/                     # iptables 访问控制
-│   ├── monitor/                      # 设备监测、流量统计与访问记录（DeviceActivityStore）
-│   ├── server/                       # 门户 HTTP 服务、DNS 引导与解析统计
-│   ├── service/                      # 前台服务
-│   ├── session/                      # 认证会话管理
-│   ├── ui/                           # 实时 / 权限 / 设置、主题与图表组件
-│   ├── util/                         # 格式化、应用识别、客户端识别、PC 名称查询、数据导出
-│   └── widget/                       # 桌面小组件（PortalWidget / PortalWidgetProvider）
-└── res/                              # 资源、主题、小组件布局与 FileProvider 路径
-```
-
-## 本地构建
-
-环境要求：JDK 17、Android SDK（`compileSdk 36`）。
-
-```bash
-# 构建 Debug 包
-./gradlew :app:assembleDebug
-
-# Windows
-gradlew.bat :app:assembleDebug
-```
-
-> 说明：`app/build.gradle.kts` 将构建输出目录固定到纯 ASCII 路径（`C:/yq-build/app`），用于规避工程目录含中文时 Gradle 测试 worker 的编码问题，不影响源码与构建行为。
+- 架构图、分层职责、线程模型、项目结构、技术栈选型 → [docs/architecture.md](docs/architecture.md)
+- 环境要求、构建命令、产物路径、签名约定与发版清单 → [docs/building.md](docs/building.md)
+- 单元测试 83 条 / 15 套：`./gradlew :app:testDebugUnitTest`
 
 ## 常见问题
 
@@ -205,6 +166,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.5 | 在 1.4 基础上做安全、稳定与整体结构重构，允许第三方检测参与：① 安全——上网密码从「无盐 sha256」换成 PBKDF2-HMAC-SHA256（16 字节随机盐、120000 次迭代、256 位派生），比较一律 `MessageDigest.isEqual` 常量时间，旧格式哈希校验通过后就地自动升级，用户不必重设密码；`AndroidManifest` 关掉 `allowBackup` 并新增 `dataExtractionRules` 排除 SharedPreferences / 文件 / 数据库，密码哈希、已放行设备与设备别名不再随云备份和换机迁移流出；门户响应补齐 `Content-Security-Policy`（`default-src 'self'`、`frame-ancestors 'none'`、`base-uri` / `form-action 'self'`）、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 与 `Permissions-Policy`，门户页只允许同源脚本与内联样式且不能被任何站点嵌套；`/api/request` 接入与登录同一套窗口限流（同 IP 60 秒 6 次），反复刷「待审批」不会再顶满待办列表；设备名写入 `approved_devices` / `device_aliases` 前清洗 ISO 控制字符并截到 32 字，避免 `\u0001` 分隔符被名字破坏；② 稳定——`CoroutineScope` 补 `CoroutineExceptionHandler`，后台协程漏出的异常只写运行日志，不再落进默认未捕获处理器把整个进程带走；轮询整轮（含取间隔与 `delay`）包进兜底并拆出 `pollLoop()` / `nextInterval()`，偶发异常不会让界面停在最后一帧；新增 `CrashLog` 挂默认未捕获异常处理器，把上次闪退的时间、线程与 6 帧调用栈写进 `files/last-crash.txt`，下次启动读进「运行日志」并删除，不必再连电脑抓 logcat；新设备通知补 `POST_NOTIFICATIONS` 检查；③ 结构——设置页 1952 行拆成 `SettingsScreen`（设置与二级页容器）、`ExportPage`（导出与 HTML 预览）、`AboutPage`（关于与版本历史）三个文件，`SubPage` / `InfoRow` 改 `internal` 复用；UA 解析抽 `DeviceUa`、登录限流抽 `LoginGuard`（窗口过期清理 + `maxTracked` 上限）、本机 IPv4 枚举与 10 秒缓存抽 `SelfIpProvider`（`cachedAt` 可空以修复首次调用被判过期）、门户 JSON 抽 `PortalPayloads` 并用自研 `Json.obj` 取代 `org.json`（JVM 单测不再需要桩实现）；单测 68 → 83 条 / 15 套全绿；④ 第三方检测——引入 Android Lint 做全量静态检查，把它报出的 1 error + 12 warning（`MissingPermission`、`ExportedContentProvider`、`ObsoleteSdkInt`、`ModifierParameter` 等）修到 0 error；真机（peridot / Android 16）冷启动 271 / 241 / 243ms，滑动 908 帧 1 janky（0.11%）、99 分位 14ms；依赖升级受本机网络限制（`dl.google.com` 与 Maven Central 均拉不到新 AAR），本次保留 1.4 的 compose-bom 2024.12.01 / core-ktx 1.15.0 / activity-compose 1.9.3 / lifecycle 2.8.7；版本 1.5 / versionCode 29 |
 | v1.4 | 在 1.3.5 基础上只做修复、优化、流畅与稳定，不加新功能：门户 HTTP 服务从「来一个连接开一个线程」的 `CachedThreadPool` 改成固定 8 个工作线程 + 32 个排队位的有界池，被扫描器、抓包工具连续连点也不会堆出上百个线程拖慢整机，队列满时直接断开让客户端退避；`start()` 绑定端口失败也不再漏掉已创建的 `ServerSocket`，`stop()` 幂等关池并在下次启动时重建；内置 DNS 把「已放行设备的上游转发」从接收循环里拆到 4 线程、队列 32 的独立线程池（接收循环只做分包与门户应答，一条 1.1 秒的上游超时不再堵住所有设备），上游 UDP socket 改为按线程复用不再每次查询新建，全部上游失败仍回落门户应答；设备状态缓存把「内容 + 时间戳」两个 `@Volatile` 字段合成一个不可变 `CachedState`，消除读到「新时间戳配旧内容」的竞态，设备离开时同步回收计数基线 `baselineUp/baselineDown`，长时间运行不会越攒越多；采样循环在门户未运行且无在线设备时用 `maxOf(用户间隔, 3.5s)` 跑，前台空转不再按 1~2 秒抢 `su`；每轮状态写入前用 `UiState.sameContentAs` 比较（忽略 `lastSampleAt` 与每台设备的 `lastSeen`），内容一致就保持原对象不写状态，Compose 不会被无意义的刷新叫醒；升级前只存了文件引用的老记录，导出页「上次导出的报告」按引用反查 `DISPLAY_NAME` / `RELATIVE_PATH`，不再露出一长串 `content://media/...`；版本 1.4 / versionCode 28 |
 | v1.3.5 | 在 1.3.4 基础上做导出与报告的可靠性修复：真机上点「导出为 HTML」后应用直接退回桌面（生成与写盘之间没有任何兜底，异常会冒泡到 Compose 协程把进程带走），现在报告生成与写入全程 `runCatching`，出错只在「导出失败」卡里显示原因并给出重试提示，不会再静默丢界面；导出完成卡新增「用其他应用打开」，直接交给浏览器或聊天工具，Android 10 以下通过 `FileProvider`（authority `${applicationId}.files`，只暴露 `exports/`）临时授权；报告文件名改中文（`域启报告-年月日-时分秒.html`），下载目录里一眼可辨；报告内为本机设备加「本机」标、顶部写明统计起点，避免把本机流量当成访客流量；导出完成卡显示文件大小；版本 1.3.5 / versionCode 27 |
 | v1.3.4 | 在 1.3.3 基础上做修复与优化：「清除本次数据」原来只清了内存里的设备条目，而 iptables 计数是内核累计值，下一轮采样（约 2 秒）就把历史总量又读了回来——现在按清零时刻记录每个 IP 的计数基线，之后只上报增量，规则被重建导致计数掉回 0 时基线自动下移，流量与累计值真正从 0 开始；清除时同时归零内置 DNS 的查询数与不同域名数，导出页不再出现「0 条记录 / N 个域名」的自相矛盾；本机连接自己热点时，设备卡隐藏「断开连接 / 移除」，只保留改名，避免误操作切断本机网络；本机地址从「每 2 秒枚举网卡」改为 10 秒缓存，启停门户与切换热点时立即失效重读；导出页新增「统计起点」，上次报告显示为「下载/域启/xxx.html」而不是一长串 content:// 地址，刚导出的那一份不再重复出现两次；版本 1.3.4 / versionCode 26 |
@@ -231,6 +193,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.5 | `Yuqi-Portal-v1.5.apk` |
 | v1.4 | `Yuqi-Portal-v1.4.apk` |
 | v1.3.5 | `Yuqi-Portal-v1.3.5.apk` |
 | v1.3.4 | `Yuqi-Portal-v1.3.4.apk` |
@@ -252,6 +215,12 @@ gradlew.bat :app:assembleDebug
 | v1.0.0 | `Yuqi-Portal-v1.0.0.apk` |
 
 ---
+
+## 参与与许可
+
+- 提交代码或文档前请读 [CONTRIBUTING.md](CONTRIBUTING.md)：环境准备、代码约定、提交格式与 PR 清单。
+- 漏洞报告方式、支持版本与安全模型边界见 [SECURITY.md](SECURITY.md)，请勿在公开 Issue 里披露可利用细节。
+- 本仓库未附带开源许可证文件；如需转载、二次分发或商业使用，请先联系作者取得授权。
 
 <div align="center">
 

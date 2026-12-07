@@ -7,7 +7,9 @@ plugins {
 // 工程目录含中文（D:\域启）：Gradle 会把测试 worker 的 classpath 写入 @argfile，
 // 而 JDK 17 启动器按系统 ANSI（GBK）编码解析该文件，导致测试类加载失败（ClassNotFoundException）。
 // 将构建输出放到纯 ASCII 路径即可规避，源码与构建行为不变。
-layout.buildDirectory.set(file("C:/yq-build/app"))
+// CI / 他人机器可用 -PasciiBuildDir=<绝对路径> 覆盖，避免依赖 Windows 盘符路径
+val asciiBuildDir = (findProperty("asciiBuildDir") as String?)?.takeIf { it.isNotBlank() }
+layout.buildDirectory.set(file(asciiBuildDir ?: "C:/yq-build/app"))
 
 android {
     namespace = "com.yuqi.portal"
@@ -17,8 +19,8 @@ android {
         applicationId = "com.yuqi.portal"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "1.4"
+        versionCode = 29
+        versionName = "1.5"
     }
 
     buildTypes {

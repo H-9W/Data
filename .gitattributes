@@ -1,0 +1,17 @@
+# 只做二进制品类标注；仓库历史上以 CRLF 提交，这里不强制改写换行，
+# 避免一次全仓库重排把 diff 淹没。
+*.png binary
+*.jpg binary
+*.webp binary
+*.apk binary
+*.aab binary
+*.jar binary
+*.aar binary
+
+# 第三方 AAR（Shizuku）按 vendored 处理，不计入语言统计
+app/libs/*.aar linguist-vendored
+
+# 截图与生成数据不属于代码
+docs/screenshots/** linguist-vendored
+app/src/main/assets/device_models.json linguist-generated
+gradle/wrapper/gradle-wrapper.jar binary linguist-generated

@@ -84,7 +84,7 @@ class PortalServer(
                     HttpResponse(
                         status = 200,
                         contentType = "text/html; charset=utf-8",
-                        headers = noStoreHeaders(),
+                        headers = htmlHeaders(),
                         body = SUCCESS_HTML.toByteArray(Charsets.UTF_8)
                     )
                 } else {
@@ -169,7 +169,7 @@ class PortalServer(
     private fun portalHtmlResponse(): HttpResponse = HttpResponse(
         status = 200,
         contentType = "text/html; charset=utf-8",
-        headers = noStoreHeaders(),
+        headers = htmlHeaders(),
         body = html.toByteArray(Charsets.UTF_8)
     )
 
@@ -180,7 +180,7 @@ class PortalServer(
         return HttpResponse(
             status = 302,
             contentType = "text/html; charset=utf-8",
-            headers = noStoreHeaders() + mapOf("Location" to target),
+            headers = htmlHeaders() + mapOf("Location" to target),
             body = "<html><body>正在跳转到门户…</body></html>".toByteArray(Charsets.UTF_8)
         )
     }
@@ -199,7 +199,15 @@ class PortalServer(
         "Cache-Control" to "no-store, no-cache, must-revalidate",
         "Pragma" to "no-cache",
         "Expires" to "0",
-        "X-Content-Type-Options" to "nosniff"
+        "X-Content-Type-Options" to "nosniff",
+        "X-Frame-Options" to "DENY",
+        "Referrer-Policy" to "no-referrer",
+        "Permissions-Policy" to "geolocation=(), camera=(), microphone=()"
+    )
+
+    /** 门户页面额外加 CSP：页面本身只用同源脚本与内联样式，禁止被任何站点嵌套。 */
+    private fun htmlHeaders(): Map<String, String> = noStoreHeaders() + mapOf(
+        "Content-Security-Policy" to CSP
     )
 
     private fun looksLikeIpv4(value: String): Boolean =
@@ -219,6 +227,8 @@ class PortalServer(
 
     companion object {
         private const val NAME_LIMIT = 20
+
+        private const val CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
         private val SUCCESS_HTML = """
             <HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>

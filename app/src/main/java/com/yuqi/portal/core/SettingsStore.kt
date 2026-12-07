@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.SessionSettings
+import com.yuqi.portal.util.PasswordHash
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -109,12 +110,18 @@ class SettingsStore(context: Context) : SessionSettings {
 
     override fun checkPassword(pwd: String): Boolean {
         val stored = prefs.getString(KEY_PASSWORD_HASH, null)
-        return if (stored == null) pwd == DEFAULT_PASSWORD else sha256(pwd) == stored
+        if (stored == null) return constantTimeEquals(pwd, DEFAULT_PASSWORD)
+        val ok = PasswordHash.matches(pwd, stored)
+        // 旧格式（无盐 sha256）校验通过后顺手升级成 PBKDF2，用户无感
+        if (ok && PasswordHash.isLegacy(stored)) {
+            runCatching { prefs.edit { putString(KEY_PASSWORD_HASH, PasswordHash.hash(pwd)) } }
+        }
+        return ok
     }
 
     fun setPassword(pwd: String) {
         require(pwd.length >= 4) { "密码长度至少 4 位" }
-        prefs.edit { putString(KEY_PASSWORD_HASH, sha256(pwd)) }
+        prefs.edit { putString(KEY_PASSWORD_HASH, PasswordHash.hash(pwd)) }
     }
 
     override fun approvedName(mac: String): String? {
@@ -126,8 +133,9 @@ class SettingsStore(context: Context) : SessionSettings {
 
     override fun setApproved(mac: String, name: String) {
         val key = normalize(mac)
+        if (key.isBlank()) return
         val set = currentApproved().filterNot { it.startsWith("$key$SEP") }.toMutableSet()
-        set += "$key$SEP$name"
+        set += "$key$SEP${cleanName(name)}"
         prefs.edit { putStringSet(KEY_APPROVED, set) }
     }
 
@@ -156,7 +164,7 @@ class SettingsStore(context: Context) : SessionSettings {
         val set = (prefs.getStringSet(KEY_ALIASES, emptySet()) ?: emptySet())
             .filterNot { it.startsWith("$key$SEP") }
             .toMutableSet()
-        if (!name.isNullOrBlank()) set += "$key$SEP${name.trim()}"
+        if (!name.isNullOrBlank()) set += "$key$SEP${cleanName(name)}"
         prefs.edit { putStringSet(KEY_ALIASES, set) }
     }
 
@@ -165,10 +173,18 @@ class SettingsStore(context: Context) : SessionSettings {
 
     private fun normalize(mac: String): String = mac.trim().lowercase(Locale.US)
 
-    private fun sha256(value: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { String.format(Locale.US, "%02x", it) }
-    }
+    /**
+     * 设备名会拼进 `mac\u0001name` 存进字符串集合，名字里带控制字符（尤其 \u0001）
+     * 会破坏这条记录的解析，所以写入前统一清洗，顺带限制长度。
+     */
+    private fun cleanName(raw: String): String =
+        raw.filter { !it.isISOControl() }.trim().take(MAX_NAME_LEN)
+
+    private fun constantTimeEquals(a: String, b: String): Boolean =
+        MessageDigest.isEqual(
+            a.toByteArray(Charsets.UTF_8),
+            b.toByteArray(Charsets.UTF_8)
+        )
 
     companion object {
         private const val KEY_MODE = "auth_mode"
@@ -185,7 +201,8 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_SAMPLE_INTERVAL = "sample_interval_ms"
         private const val KEY_LAST_EXPORT = "last_export_ref"
         private const val KEY_LAST_EXPORT_LABEL = "last_export_label"
-                private const val SEP = "\u0001"
+        private const val SEP = "\u0001"
+        private const val MAX_NAME_LEN = 32
         private const val DEFAULT_PORT = 8080
         const val DEFAULT_SAMPLE_INTERVAL_MS = 2000
         const val MIN_SAMPLE_INTERVAL_MS = 1000

@@ -15,17 +15,23 @@ import com.yuqi.portal.service.AlertNotifier
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.session.AuthOutcome
 import com.yuqi.portal.session.DeviceSession
+import com.yuqi.portal.session.LoginGuard
 import com.yuqi.portal.session.SessionManager
 import com.yuqi.portal.session.SessionStatus
 import com.yuqi.portal.util.ClientProfile
+import com.yuqi.portal.util.CrashLog
 import com.yuqi.portal.util.DeviceModelCatalog
+import com.yuqi.portal.util.DeviceUa
 import com.yuqi.portal.util.Formatters
 import com.yuqi.portal.util.PcNameResolver
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -65,6 +71,10 @@ class PortalController private constructor(context: Context) {
         private const val RULE_CHECK_TICKS = 8
         private const val LOGIN_WINDOW_MS = 60_000L
         private const val LOGIN_MAX_ATTEMPTS = 8
+
+        /** 申请放行限流：同一 IP 60 秒内最多提交 6 次。 */
+        private const val REQUEST_MAX_ATTEMPTS = 6
+        private const val REQUEST_WINDOW_MS = 60_000L
         private const val PROBE_LOG_INTERVAL_MS = 15_000L
         private const val NAME_LIMIT = 20
         private const val BUSY_INTERVAL_MS = 2_000L
@@ -72,67 +82,32 @@ class PortalController private constructor(context: Context) {
         private const val BACKGROUND_BUSY_INTERVAL_MS = 4_000L
         private const val BACKGROUND_IDLE_INTERVAL_MS = 6_000L
 
-        private val LANGUAGE_TAG = Regex("^[a-z]{2}(-[A-Z]{2})?$")
-        private val GENERIC_MODELS = setOf(
-            "K", "U", "W", "WV", "MOBILE", "TABLET", "LINUX", "ANDROID",
-            "BUILD", "WV", "SAFARI", "CHROME", "VERSION"
-        )
-
         /**
          * 从浏览器 UA 中提取真实设备名称。
-         * Android 一般能拿到型号（如 `2410DPN6CC` / `OnePlus PLK110` / `PHK110`）；
-         * 位号越靠后越可能是型号，含数字的片段优先级最高。
-         * iOS 的 Safari UA 不含具体机型，只能识别到 iPhone / iPad 这一级。
+         * 1.5：实现搬到 [com.yuqi.portal.util.DeviceUa]，这里保留同名入口给现有调用与单测。
          */
-        fun parseDeviceModel(userAgent: String): String? {
-            val ua = userAgent
-            // iOS / iPadOS：UA 里没有「16 Pro」这类机型信息，只能到设备族
-            if (Regex("\\biPhone\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPhone"
-            if (Regex("\\biPad\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPad"
-            if (Regex("\\biPod\\b", RegexOption.IGNORE_CASE).containsMatchIn(ua)) return "iPod"
-
-            val android = Regex("\\(([^)]*Android[^)]*)\\)", RegexOption.IGNORE_CASE)
-                .find(ua)?.groupValues?.get(1)
-            if (android != null) {
-                val cleaned = android.split(';')
-                    .map { it.replace(Regex("\\s+Build/.*$"), "").trim() }
-                    .filter { it.isNotEmpty() }
-                val androidIdx = cleaned.indexOfFirst { it.startsWith("Android", ignoreCase = true) }
-                val candidates = (if (androidIdx >= 0) cleaned.drop(androidIdx + 1) else cleaned)
-                    .filter { token ->
-                        !LANGUAGE_TAG.matches(token) &&
-                            token.uppercase(Locale.US) !in GENERIC_MODELS &&
-                            !token.startsWith("wv", ignoreCase = true) &&
-                            token.any { it.isLetterOrDigit() }
-                    }
-                // 含数字的片段几乎一定是型号，其次才是中文型号名
-                val best = candidates.maxByOrNull { token ->
-                    var score = 0
-                    if (token.any { it.isDigit() }) score += 10
-                    if (token.any { it.code in 0x4E00..0x9FFF }) score += 6
-                    if (token.length in 4..24) score += 3
-                    score
-                } ?: return null
-                return best.take(32)
-            }
-
-            if (ua.contains("Windows NT", ignoreCase = true)) return "Windows PC"
-            // iPadOS 13+ 的 Safari 会伪装成 Macintosh，带 Mobile 标记才判定为 iPad
-            if (ua.contains("Macintosh", ignoreCase = true)) {
-                return if (ua.contains("Mobile/", ignoreCase = true)) "iPad" else "Mac"
-            }
-            if (ua.contains("Linux", ignoreCase = true)) return "Linux PC"
-            return null
-        }
+        fun parseDeviceModel(userAgent: String): String? = DeviceUa.parseModel(userAgent)
     }
 
     private val appContext = context.applicationContext
     private val settings = SettingsStore(appContext)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var selfIpsCache: List<String> = emptyList()
-    private var selfIpsCacheAt = 0L
+    /**
+     * 1.5：后台协程统一兜底。
+     *
+     * 之前 scope 只有 SupervisorJob()，任一 `scope.launch` 里漏出来的异常会直接落到线程的
+     * 默认未捕获处理器上——在 Android 上等同于进程崩溃。这里把异常接住并写进「运行日志」，
+     * 让偶发的 su 超时、socket 关闭之类不会变成一次闪退。
+     */
+    private val coroutineErrors = CoroutineExceptionHandler { _, error ->
+        if (error is CancellationException) return@CoroutineExceptionHandler
+        runCatching { log("后台任务异常：${error.javaClass.simpleName} ${error.message ?: ""}".trim()) }
+    }
 
+    private val scope = CoroutineScope(SupervisorJob() + coroutineErrors + Dispatchers.IO)
+
+    /** 1.5：本机地址枚举与缓存搬到 [SelfIpProvider]。 */
+    private val selfIpProvider = SelfIpProvider()
     private val _uiState = MutableStateFlow(
         UiState(
             lastExportRef = settings.lastExportRef,
@@ -234,9 +209,11 @@ class PortalController private constructor(context: Context) {
     private var ruleCheckTick = 0
     private var lastProbeLogAt = 0L
 
-    private data class LoginAttempt(var count: Int, var windowAt: Long)
+    /** 1.5：登录失败限流从控制器里抽出（[LoginGuard] 自带窗口清理与容量上限）。 */
+    private val loginGuard = LoginGuard(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS)
 
-    private val loginAttempts = ConcurrentHashMap<String, LoginAttempt>()
+    /** 1.5：申请放行同样限流，复用 [LoginGuard] 的窗口计数与容量上限。 */
+    private val requestGuard = LoginGuard(REQUEST_MAX_ATTEMPTS, REQUEST_WINDOW_MS)
 
     /** 已提示过的新设备，避免同一台设备每 2 秒弹一次。 */
     private val alertedPending = HashSet<String>()
@@ -279,22 +256,14 @@ class PortalController private constructor(context: Context) {
 
         override fun configJson(remoteIp: String): String {
             val gw = hotspot?.gatewayIp ?: gateway
-            val profile = ClientProfile.parse(userAgentTexts[remoteIp])
-            return JSONObject()
-                .put("mode", settings.authMode.name)
-                .put("gateway", gw)
-                .put("port", _uiState.value.port)
-                .put("version", BuildConfig.VERSION_NAME)
-                .put("ip", remoteIp)
-                .put("dns", dnsServer?.isRunning == true)
-                .put("model", userAgents[remoteIp]?.let { DeviceModelCatalog.display(it) }.orEmpty())
-                .put("clientLabel", clientLabels[remoteIp].orEmpty())
-                .put("os", profile.os)
-                .put("browser", profile.browser)
-                .put("category", profile.category)
-                .put("isPc", profile.isPc)
-                .put("pcName", pcNames[remoteIp].orEmpty())
-                .toString()
+            return PortalPayloads.config(
+                mode = settings.authMode,
+                gateway = gw,
+                port = _uiState.value.port,
+                version = BuildConfig.VERSION_NAME,
+                dns = dnsServer?.isRunning == true,
+                client = clientOf(remoteIp)
+            )
         }
 
         override fun login(remoteIp: String, name: String, password: String): String {
@@ -307,7 +276,7 @@ class PortalController private constructor(context: Context) {
             val outcome = sessionManager.authenticate(
                 remoteIp, key, name.trim().take(NAME_LIMIT).ifBlank { "访客" }, password
             )
-            if (outcome is AuthOutcome.Err) noteLoginFailure(remoteIp) else loginAttempts.remove(remoteIp)
+            if (outcome is AuthOutcome.Err) loginGuard.onFailure(remoteIp) else loginGuard.onSuccess(remoteIp)
             // 认证成功后立刻放行，不能等下一轮 2 秒轮询：
             // 系统会在门户返回后马上复检网络，晚一步就会被判定成「无法连接该网络」。
             if (outcome is AuthOutcome.Ok) {
@@ -322,6 +291,11 @@ class PortalController private constructor(context: Context) {
         }
 
         override fun requestAccess(remoteIp: String, name: String): String {
+            // 1.5：申请放行也要限流，否则同一台设备可以无限刷「待审批」把列表顶满
+            if (requestGuard.isLocked(remoteIp)) {
+                return outcomeJson(AuthOutcome.Err("提交过于频繁，请稍后再试"))
+            }
+            requestGuard.onFailure(remoteIp)
             val displayName = name.trim().take(NAME_LIMIT)
             if (displayName.length !in 1..NAME_LIMIT) {
                 return outcomeJson(AuthOutcome.Err("请填写 1-$NAME_LIMIT 个字符的昵称"))
@@ -335,22 +309,14 @@ class PortalController private constructor(context: Context) {
         override fun statusJson(remoteIp: String): String {
             val (status, name) = currentStatus(remoteIp)
             val session = sessionManager.all().firstOrNull { it.ip == remoteIp }
-            val profile = ClientProfile.parse(userAgentTexts[remoteIp])
-            return JSONObject()
-                .put("status", status)
-                .put("name", name)
-                .put("ip", remoteIp)
-                .put("mode", settings.authMode.name)
-                .put("gateway", hotspot?.gatewayIp ?: gateway)
-                .put("model", userAgents[remoteIp]?.let { DeviceModelCatalog.display(it) }.orEmpty())
-                .put("clientLabel", clientLabels[remoteIp].orEmpty())
-                .put("os", profile.os)
-                .put("browser", profile.browser)
-                .put("category", profile.category)
-                .put("isPc", profile.isPc)
-                .put("pcName", pcNames[remoteIp].orEmpty())
-                .put("since", session?.firstSeen ?: 0L)
-                .toString()
+            return PortalPayloads.status(
+                status = status,
+                name = name,
+                mode = settings.authMode,
+                gateway = hotspot?.gatewayIp ?: gateway,
+                since = session?.firstSeen ?: 0L,
+                client = clientOf(remoteIp)
+            )
         }
 
         override fun isApproved(remoteIp: String): Boolean = currentStatus(remoteIp).first == "APPROVED"
@@ -406,6 +372,9 @@ class PortalController private constructor(context: Context) {
         }
         _uiState.update { it.copy(sampleIntervalMs = settings.sampleIntervalMs) }
         scope.launch {
+            // 1.5：上次是不是闪退的，写进运行日志让用户在设置页直接看到
+            runCatching { CrashLog.install(appContext) }
+            CrashLog.takeLast(appContext)?.let { log("上次运行异常退出：${it.lineSequence().first()}") }
             // 在 IO 线程加载 9000+ 条机型名称，避免主线程解析 JSON 造成启动卡顿
             runCatching { com.yuqi.portal.util.DeviceModelCatalog.init(appContext) }
             // 激活方式：root / Shizuku，由用户在设置页选择
@@ -1247,25 +1216,42 @@ class PortalController private constructor(context: Context) {
 
     private fun startLoop() {
         if (loopJob?.isActive == true) return
-        loopJob = scope.launch {
-            while (isActive) {
-                try {
-                    tick()
-                } catch (t: Throwable) {
-                    log("轮询异常：${t.message}")
-                }
-                // 空闲（门户未运行且无在线设备）时降频；界面退到后台时进一步降频，
-                // 避免应用在后台仍按 2 秒一次拉起 su 读 dumpsys。
-                // 1.4：前台空转也不再按用户的 1~2 秒跑，最慢 3.5 秒一次——没东西可看时没必要抢 su。
-                val busy = running || _uiState.value.onlineCount > 0
-                val requested = settings.sampleIntervalMs.toLong()
-                val interval = when {
-                    uiVisible -> if (busy) requested else maxOf(requested, IDLE_INTERVAL_MS)
-                    busy -> BACKGROUND_BUSY_INTERVAL_MS
-                    else -> BACKGROUND_IDLE_INTERVAL_MS
-                }
-                delay(interval)
+        loopJob = scope.launch { pollLoop() }
+    }
+
+    /**
+     * 1.5：轮询主体单独成函数，整轮都包在兜底里。
+     *
+     * 1.4 只在 `tick()` 外包了 try，但取间隔、`delay`、`log` 抛出来的异常仍会让
+     * 协程直接结束——表现就是界面卡在最后一帧不再刷新，直到用户手动停止再启动。
+     * 现在除取消之外的任何异常都只记一条日志，下一轮照常继续。
+     */
+    private suspend fun pollLoop() {
+        while (currentCoroutineContext().isActive) {
+            try {
+                tick()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                runCatching { log("轮询异常：${t.javaClass.simpleName} ${t.message ?: ""}".trim()) }
             }
+            val interval = runCatching { nextInterval() }.getOrDefault(BACKGROUND_IDLE_INTERVAL_MS)
+            delay(interval)
+        }
+    }
+
+    /**
+     * 下一轮的间隔：空闲（门户未运行且无在线设备）时降频；界面退到后台时进一步降频，
+     * 避免应用在后台仍按 2 秒一次拉起 su 读 dumpsys。
+     * 1.4：前台空转也不再按用户的 1~2 秒跑，最慢 3.5 秒一次——没东西可看时没必要抢 su。
+     */
+    private fun nextInterval(): Long {
+        val busy = running || _uiState.value.onlineCount > 0
+        val requested = settings.sampleIntervalMs.toLong()
+        return when {
+            uiVisible -> if (busy) requested else maxOf(requested, IDLE_INTERVAL_MS)
+            busy -> BACKGROUND_BUSY_INTERVAL_MS
+            else -> BACKGROUND_IDLE_INTERVAL_MS
         }
     }
 
@@ -1676,77 +1662,27 @@ class PortalController private constructor(context: Context) {
         return if (mac.isNullOrBlank()) "ip:$ip" else mac.lowercase(Locale.US)
     }
 
-    private fun isLoginLocked(ip: String): Boolean {
-        val attempt = loginAttempts[ip] ?: return false
-        if (System.currentTimeMillis() - attempt.windowAt > LOGIN_WINDOW_MS) {
-            loginAttempts.remove(ip)
-            return false
-        }
-        return attempt.count >= LOGIN_MAX_ATTEMPTS
-    }
+    private fun isLoginLocked(ip: String): Boolean = loginGuard.isLocked(ip)
 
-    private fun noteLoginFailure(ip: String) {
-        val now = System.currentTimeMillis()
-        val attempt = loginAttempts[ip]
-        if (attempt == null || now - attempt.windowAt > LOGIN_WINDOW_MS) {
-            loginAttempts[ip] = LoginAttempt(1, now)
-        } else {
-            attempt.count += 1
-        }
-    }
+    /** 门户接口里的客户端信息：型号/标签走缓存，UA 与电脑名按 IP 现取。 */
+    private fun clientOf(ip: String) = PortalPayloads.Client(
+        ip = ip,
+        userAgent = userAgentTexts[ip],
+        pcName = pcNames[ip],
+        knownModel = userAgents[ip],
+        knownLabel = clientLabels[ip]
+    )
 
-    private fun outcomeJson(outcome: AuthOutcome): String = when (outcome) {
-        is AuthOutcome.Ok -> JSONObject()
-            .put("status", outcome.status.name)
-            .put("message", outcome.message)
-            .toString()
-
-        is AuthOutcome.Err -> JSONObject()
-            .put("status", "ERROR")
-            .put("message", outcome.message)
-            .toString()
-    }
+    private fun outcomeJson(outcome: AuthOutcome): String = PortalPayloads.auth(outcome)
 
     /**
      * 本机所有站点内 IPv4（1.3.3）。
-     *
-     * 场景：本机既开了热点、又作为客户端连上同一个热点时，它自己也会出现在设备列表里，
-     * 用这些地址就能在界面上明确标成「本机 / 本设备」，避免和访客混淆。
+     * 1.5：枚举与 10 秒缓存搬到 [SelfIpProvider]，这里只保留调用点。
      */
-    private fun localIpv4s(): List<String> = runCatching {
-        val result = ArrayList<String>(4)
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
-        for (iface in interfaces) {
-            if (!iface.isUp || iface.isLoopback) continue
-            for (address in iface.inetAddresses) {
-                val ip = address as? Inet4Address ?: continue
-                if (!ip.isSiteLocalAddress) continue
-                val text = ip.hostAddress ?: continue
-                if (text.isNotBlank() && text !in result) result.add(text)
-            }
-        }
-        result
-    }.getOrDefault(emptyList())
-
-    /**
-     * 本机地址的缓存版本（1.3.4）。
-     *
-     * 枚举网卡本身不贵，但每 2 秒一次、每轮都分配一批对象没有必要；
-     * 地址变化（连上/断开热点）通常以秒计，10 秒的缓存足够跟上，又不会让轮询白白做重复工作。
-     */
-    private fun selfIps(): List<String> {
-        val now = System.currentTimeMillis()
-        if (now - selfIpsCacheAt < SELF_IP_TTL_MS) return selfIpsCache
-        val fresh = localIpv4s()
-        selfIpsCache = fresh
-        selfIpsCacheAt = now
-        return fresh
-    }
+    private fun selfIps(): List<String> = selfIpProvider.current()
 
     /** 连接状态可能刚变（启停门户、切换热点），下一轮重新读一次网卡地址。 */
-    private fun invalidateSelfIps() {
-        selfIpsCacheAt = 0L
-    }
+    private fun invalidateSelfIps() = selfIpProvider.invalidate()
 
     private fun appendHistory(previous: List<Long>, value: Long): List<Long> {
         val list = if (previous.isEmpty()) {
