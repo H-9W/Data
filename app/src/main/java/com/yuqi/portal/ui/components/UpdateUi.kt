@@ -124,7 +124,10 @@ fun UpdateCard(modifier: Modifier = Modifier) {
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(10.dp))
-                    SoftButton(text = "重新下载", onClick = { UpdateManager.download(context, current.release) })
+                    SoftButton(
+                        text = "重新下载",
+                        onClick = { UpdateManager.download(context, current.release, restart = true) }
+                    )
                 }
             }
 

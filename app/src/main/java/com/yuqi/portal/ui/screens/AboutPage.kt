@@ -159,14 +159,13 @@ internal fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.5.2 只做在线更新的加固与细节修正，不加新功能")
+                SectionTitle(title = "本次更新", subtitle = "v1.5.3 继续收紧在线更新：断开能续、装前验签、空间先看")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("自动检查加了 2 小时节流：GitHub 未登录接口每小时只有 60 次额度，反复冷启动不会把自己查成限流；手动点「检查更新」不受影响")
-                UpdateLine("下载完成后校验 GitHub 给出的 sha256 摘要（Release 资源带 digest 字段时），对不上直接丢弃，不把可疑的包交给安装器")
-                UpdateLine("下载进度条改成平滑过渡，百分比按 2% 或 200 毫秒节流后不再一格一格硬跳，看着是连续的")
-                UpdateLine("缓存只留最新一份安装包：下完自动清掉旧版本 APK 与残留的 .part 临时文件，长期使用缓存目录不会越攒越大")
-                UpdateLine("修掉「已下载」文案末尾多出来的逗号，同时让按钮文案与「安装未知应用」的真实状态一致")
-                UpdateLine("安装包被删除、摘要不符、存储写入失败都给出了具体原因与重试入口，不会停在最后一帧没反应")
+                UpdateLine("下载支持断点续传：失败不再把临时文件删掉，重试时用 HTTP Range 从已下载的字节处接着下，服务器不支持续传才退回整包重下")
+                UpdateLine("续传时摘要接着算：先把已有片段喂给 SHA-256，再续写新字节，整包摘要仍然只有一份，GitHub 给了 digest 就照样校验")
+                UpdateLine("拉起安装器前先验包：包名必须是本应用、签名必须与本机正在跑的这份一致，缓存被替换成别的 APK 会被直接拒绝并说明原因")
+                UpdateLine("下载前先看缓存空间：不够整包大小的 1.5 倍就当场提示需要多少、可用多少，不会写到一半才报存储失败")
+                UpdateLine("下载失败会把「已下载多少、重试会接着续传」写进提示；「重新下载」则明确丢缓存从头再来")
             }
         }
 
@@ -228,6 +227,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.3", "在线更新再加固：下载支持 HTTP Range 断点续传（失败保留临时文件、重试接着下）、续传时摘要连续计算、拉起安装器前校验包名与签名、下载前预检缓存空间、失败提示带已下载进度")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.2", "在线更新加固：自动检查 2 小时节流、下载后校验 GitHub sha256 摘要、进度条平滑过渡、只保留最新安装包、失败文案与重试细化")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.1", "应用内在线更新：对比 GitHub Releases、自动提示、应用内下载并直接安装、安装包复用与未知来源权限引导；版本数字逐段比较、跳过草稿与预发布；新增 Json 解析与更新逻辑单测")

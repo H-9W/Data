@@ -1,12 +1,15 @@
 package com.yuqi.portal.update
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.annotation.SuppressLint
+import android.content.pm.PackageInfo
 import android.util.Log
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
@@ -21,8 +24,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 
 /** 应用内自更新状态机。界面只读这个 StateFlow，不直接摸网络与文件。 */
 sealed interface UpdateState {
@@ -88,16 +96,18 @@ object UpdateManager {
         }
     }
 
-    /** 下载新版本到 `cache/update/`。 */
-    fun download(context: Context, release: UpdateRelease) {
+    /**
+     * 下载新版本到 `cache/update/`。
+     * [restart] 为 true 时丢掉已下好的包与临时文件、从头再来；否则优先复用、其次断点续传。
+     */
+    fun download(context: Context, release: UpdateRelease, restart: Boolean = false) {
         if (_state.value is UpdateState.Downloading) return
         activeJob?.cancel()
         activeJob = scope.launch {
             val dir = updateDir(context)
             runCatching { dir.mkdirs() }
             val target = File(dir, "Yuqi-Portal-v${release.version}.apk")
-            // 复用上次已下完的包：大小对得上就不再重下
-            if (target.isFile && target.length() > MIN_APK_BYTES &&
+            if (!restart && target.isFile && target.length() > MIN_APK_BYTES &&
                 release.apkSize > 0 && target.length() == release.apkSize
             ) {
                 _state.value = UpdateState.Ready(release, target.absolutePath, target.length())
@@ -105,47 +115,21 @@ object UpdateManager {
             }
 
             val partial = File(dir, "${target.name}.part")
-            runCatching { partial.delete() }
-            _state.value = UpdateState.Downloading(release, 0, 0L, release.apkSize)
-
-            val result = runCatching {
-                val connection = open(release.apkUrl)
-                try {
-                    val total = connection.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
-                    val digest = java.security.MessageDigest.getInstance("SHA-256")
-                    connection.inputStream.use { input ->
-                        partial.outputStream().use { output ->
-                            var bytes = 0L
-                            var lastPercent = -1
-                            var lastAt = 0L
-                            val buffer = ByteArray(8 * 1024)
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                digest.update(buffer, 0, read)
-                                bytes += read
-                                val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
-                                val now = SystemClock.elapsedRealtime()
-                                if (percent != lastPercent || now - lastAt > 200) {
-                                    lastPercent = percent
-                                    lastAt = now
-                                    _state.value = UpdateState.Downloading(
-                                        release,
-                                        percent.coerceIn(0, 100),
-                                        bytes,
-                                        total
-                                    )
-                                }
-                            }
-                            output.flush()
-                        }
-                    }
-                    Downloaded(partial.length(), digest.digest().toHex())
-                } finally {
-                    runCatching { connection.disconnect() }
-                }
+            // 1.5.3：先看空间够不够，别写到一半才报 ENOSPC
+            val free = freeSpace(context)
+            if (release.apkSize > 0 && free > 0 && free < release.apkSize * 3 / 2) {
+                _state.value = UpdateState.Failed(
+                    "缓存空间不足：需要约 ${formatSize(release.apkSize)}，当前可用 ${formatSize(free)}",
+                    release
+                )
+                return@launch
             }
+            if (restart) runCatching { partial.delete() }
+
+            val resumeFrom = if (partial.isFile) partial.length().coerceAtLeast(0L) else 0L
+            _state.value = UpdateState.Downloading(release, -1, resumeFrom, release.apkSize)
+
+            val result = runCatching { downloadTo(partial, release) }
 
             result.fold(
                 onSuccess = { downloaded ->
@@ -168,10 +152,81 @@ object UpdateManager {
                     }
                 },
                 onFailure = { error ->
-                    runCatching { partial.delete() }
-                    _state.value = UpdateState.Failed(readableError(error), release)
+                    // 1.5.3：失败不清临时文件，下次从已下载的字节处接着下
+                    _state.value = UpdateState.Failed(readableError(error) + resumeHint(partial), release)
                 }
             )
+        }
+    }
+
+    /**
+     * 1.5.3：边下边算摘要，支持 HTTP Range 续传。
+     * 先把已有 `.part` 的字节喂给摘要器，再从断点续写；服务器不支持 Range（回 200）时退回整包重下。
+     */
+    private fun downloadTo(partial: File, release: UpdateRelease): Downloaded {
+        var existing = if (partial.isFile) partial.length().coerceAtLeast(0L) else 0L
+        if (release.apkSize > 0 && existing > release.apkSize) {
+            runCatching { partial.delete() }
+            existing = 0L
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (existing > 0) partial.inputStream().use { feedDigest(it, digest) }
+
+        val connection = open(release.apkUrl, rangeFrom = existing)
+        try {
+            val code = connection.responseCode
+            if (code >= 400) throw IOException("HTTP $code")
+            if (existing > 0 && code != HttpURLConnection.HTTP_PARTIAL) {
+                // 服务器不认 Range（或远端文件变了），只能整包重来
+                existing = 0L
+                digest.reset()
+            }
+            val length = connection.contentLengthLong
+            val total = when {
+                code == HttpURLConnection.HTTP_PARTIAL && length > 0 -> existing + length
+                length > 0 -> length
+                else -> release.apkSize
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(partial, existing > 0).use { output ->
+                    var bytes = existing
+                    var lastPercent = -1
+                    var lastAt = 0L
+                    val buffer = ByteArray(8 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        bytes += read
+                        val percent = if (total > 0) ((bytes * 100) / total).toInt() else -1
+                        val now = SystemClock.elapsedRealtime()
+                        if (percent != lastPercent || now - lastAt > 200) {
+                            lastPercent = percent
+                            lastAt = now
+                            _state.value = UpdateState.Downloading(
+                                release,
+                                percent.coerceIn(0, 100),
+                                bytes,
+                                total
+                            )
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            return Downloaded(partial.length(), digest.digest().toHex())
+        } finally {
+            runCatching { connection.disconnect() }
+        }
+    }
+
+    private fun feedDigest(input: InputStream, digest: MessageDigest) {
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) return
+            digest.update(buffer, 0, read)
         }
     }
 
@@ -184,6 +239,11 @@ object UpdateManager {
         val file = File(ready.path)
         if (!file.isFile) {
             _state.value = UpdateState.Failed("安装包已丢失，请重新下载", ready.release)
+            return false
+        }
+        // 1.5.3：拉起安装器之前先核对包名与签名，防止缓存被替换成别的应用
+        verifyPackage(context, file)?.let { reason ->
+            _state.value = UpdateState.Failed(reason, ready.release)
             return false
         }
         return runCatching {
@@ -238,14 +298,70 @@ object UpdateManager {
         return UpdateChecker.latestFromJson(body, BuildConfig.VERSION_NAME)
     }
 
-    private fun open(url: String): HttpURLConnection =
+    private fun open(url: String, rangeFrom: Long = 0L): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "YuqiPortal/${BuildConfig.VERSION_NAME}")
             setRequestProperty("Accept", "application/vnd.github+json")
+            if (rangeFrom > 0L) setRequestProperty("Range", "bytes=$rangeFrom-")
         }
+
+    /** 安装包自检：包名、签名都要和本机正在运行的这一份一致，否则不交给安装器。 */
+    private fun verifyPackage(context: Context, file: File): String? = runCatching {
+        val manager = context.packageManager
+        val flag = signFlag()
+        val archive = manager.getPackageArchiveInfo(file.absolutePath, flag)
+        val installed = manager.getPackageInfo(context.packageName, flag)
+        ApkVerifier.verify(
+            expectedPackage = context.packageName,
+            archivePackage = archive?.packageName,
+            apkSigners = signers(archive),
+            installedSigners = signers(installed)
+        )
+    }.getOrElse { "无法读取安装包信息：${it.message ?: it.javaClass.simpleName}" }
+
+    private fun signFlag(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            legacySignFlag()
+        }
+
+    @Suppress("DEPRECATION")
+    private fun legacySignFlag(): Int = PackageManager.GET_SIGNATURES
+
+    @Suppress("DEPRECATION")
+    private fun signers(info: PackageInfo?): List<ByteArray> {
+        if (info == null) return emptyList()
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners?.map { it.toByteArray() } ?: emptyList()
+            } else {
+                info.signatures?.map { it.toByteArray() } ?: emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    @SuppressLint("UsableSpace")
+    private fun freeSpace(context: Context): Long = runCatching {
+        // 缓存目录可以被系统清掉，按「可分配空间」算比 usableSpace 更接近实际能放下多少
+        val storage = context.getSystemService(StorageManager::class.java)
+        storage?.getAllocatableBytes(StorageManager.UUID_DEFAULT) ?: context.cacheDir.usableSpace
+    }.getOrDefault(0L)
+
+    private fun resumeHint(partial: File): String {
+        val done = runCatching { partial.length() }.getOrDefault(0L)
+        return if (done > 0) "，已下载 ${formatSize(done)} 会在重试时接着续传" else ""
+    }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes <= 0 -> "0 B"
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+        else -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+    }
 
     private fun updateDir(context: Context): File = File(context.cacheDir, "update")
 
