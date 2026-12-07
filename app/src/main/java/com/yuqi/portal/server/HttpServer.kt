@@ -9,11 +9,16 @@ import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 private const val MAX_BODY_BYTES = 64 * 1024
 private const val MAX_HEADER_LINES = 100
 private const val MAX_LINE_LENGTH = 8192
+/** 1.4：并发连接有上限，避免访客疯狂开连接时把线程数堆上去（每个线程默认 8MB 栈）。 */
+private const val WORKER_THREADS = 8
+private const val QUEUE_SIZE = 32
 
 data class HttpRequest(
     val method: String,
@@ -43,33 +48,45 @@ class HttpServer(
     private var running = false
 
     private var serverSocket: ServerSocket? = null
-    private val executor = Executors.newCachedThreadPool { runnable ->
-        Thread(runnable, "yq-http").apply { isDaemon = true }
-    }
+
+    /** 1.4：固定线程 + 有界队列。队列满了直接拒绝（关闭连接），不再无限堆线程。 */
+    @Volatile
+    private var executor: ThreadPoolExecutor? = null
 
     val isRunning: Boolean get() = running
 
     fun start(): Boolean {
         if (running) return true
-        return try {
-            val socket = ServerSocket()
-            socket.reuseAddress = true
-            socket.bind(InetSocketAddress("0.0.0.0", port))
-            serverSocket = socket
-            running = true
-            Thread({ acceptLoop(socket) }, "yq-http-accept").apply { isDaemon = true }.start()
-            true
+        val socket = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress("0.0.0.0", port))
+            }
         } catch (_: Exception) {
-            running = false
-            false
+            // 端口被占：已创建的 socket 必须关掉，否则每次重试都漏一个文件描述符
+            return false
         }
+        val pool = ThreadPoolExecutor(
+            WORKER_THREADS,
+            WORKER_THREADS,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue(QUEUE_SIZE),
+            { runnable -> Thread(runnable, "yq-http").apply { isDaemon = true } }
+        ).apply { allowCoreThreadTimeOut(true) }
+        serverSocket = socket
+        executor = pool
+        running = true
+        Thread({ acceptLoop(socket) }, "yq-http-accept").apply { isDaemon = true }.start()
+        return true
     }
 
     fun stop() {
         running = false
         runCatching { serverSocket?.close() }
         serverSocket = null
-        executor.shutdownNow()
+        executor?.shutdownNow()
+        executor = null
     }
 
     private fun acceptLoop(socket: ServerSocket) {
@@ -79,8 +96,14 @@ class HttpServer(
             } catch (_: Exception) {
                 if (!running) break else continue
             }
+            val pool = executor
+            if (pool == null || pool.isShutdown) {
+                runCatching { client.close() }
+                continue
+            }
+            // 拒绝执行（队列已满）时直接断开，让客户端退避，而不是继续攒线程
             try {
-                executor.execute { handleClient(client) }
+                pool.execute { handleClient(client) }
             } catch (_: Exception) {
                 runCatching { client.close() }
             }

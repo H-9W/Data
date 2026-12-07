@@ -7,7 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.3.5-0F766E)
+![Version](https://img.shields.io/badge/version-1.4-0F766E)
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/H-9W/Data/total?color=0F766E)](https://github.com/H-9W/Data/releases)
 
@@ -30,11 +30,11 @@
 ## 界面预览
 
 <div align="center">
-  <img src="docs/screenshots/v133-main.png" width="240" alt="实时页（真机截图）">
-  <img src="docs/screenshots/v135-settings.png" width="240" alt="设置页（v1.3.5 真机截图）">
-  <img src="docs/screenshots/v135-export.png" width="240" alt="导出数据（v1.3.5 真机截图）">
+  <img src="docs/screenshots/v14-main.png" width="240" alt="实时页（v1.4 真机截图）">
+  <img src="docs/screenshots/v14-settings.png" width="240" alt="设置页（v1.4 真机截图）">
+  <img src="docs/screenshots/v14-export.png" width="240" alt="导出数据（v1.4 真机截图）">
   <img src="docs/screenshots/v132-portal-pc.png" width="240" alt="PC 端门户（v1.3.2 桌面渲染）">
-  <p><sub>实时 · 设置 · 导出数据 · PC 端门户（v1.3.5：导出全程兜底、报告可用其他应用打开、报告文件名中文化）</sub></p>
+  <p><sub>实时 · 设置 · 导出数据 · PC 端门户（v1.4：线程池有界、DNS 异步转发、状态去重与空转降频）</sub></p>
 </div>
 
 应用共三个主标签：
@@ -205,6 +205,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.4 | 在 1.3.5 基础上只做修复、优化、流畅与稳定，不加新功能：门户 HTTP 服务从「来一个连接开一个线程」的 `CachedThreadPool` 改成固定 8 个工作线程 + 32 个排队位的有界池，被扫描器、抓包工具连续连点也不会堆出上百个线程拖慢整机，队列满时直接断开让客户端退避；`start()` 绑定端口失败也不再漏掉已创建的 `ServerSocket`，`stop()` 幂等关池并在下次启动时重建；内置 DNS 把「已放行设备的上游转发」从接收循环里拆到 4 线程、队列 32 的独立线程池（接收循环只做分包与门户应答，一条 1.1 秒的上游超时不再堵住所有设备），上游 UDP socket 改为按线程复用不再每次查询新建，全部上游失败仍回落门户应答；设备状态缓存把「内容 + 时间戳」两个 `@Volatile` 字段合成一个不可变 `CachedState`，消除读到「新时间戳配旧内容」的竞态，设备离开时同步回收计数基线 `baselineUp/baselineDown`，长时间运行不会越攒越多；采样循环在门户未运行且无在线设备时用 `maxOf(用户间隔, 3.5s)` 跑，前台空转不再按 1~2 秒抢 `su`；每轮状态写入前用 `UiState.sameContentAs` 比较（忽略 `lastSampleAt` 与每台设备的 `lastSeen`），内容一致就保持原对象不写状态，Compose 不会被无意义的刷新叫醒；升级前只存了文件引用的老记录，导出页「上次导出的报告」按引用反查 `DISPLAY_NAME` / `RELATIVE_PATH`，不再露出一长串 `content://media/...`；版本 1.4 / versionCode 28 |
 | v1.3.5 | 在 1.3.4 基础上做导出与报告的可靠性修复：真机上点「导出为 HTML」后应用直接退回桌面（生成与写盘之间没有任何兜底，异常会冒泡到 Compose 协程把进程带走），现在报告生成与写入全程 `runCatching`，出错只在「导出失败」卡里显示原因并给出重试提示，不会再静默丢界面；导出完成卡新增「用其他应用打开」，直接交给浏览器或聊天工具，Android 10 以下通过 `FileProvider`（authority `${applicationId}.files`，只暴露 `exports/`）临时授权；报告文件名改中文（`域启报告-年月日-时分秒.html`），下载目录里一眼可辨；报告内为本机设备加「本机」标、顶部写明统计起点，避免把本机流量当成访客流量；导出完成卡显示文件大小；版本 1.3.5 / versionCode 27 |
 | v1.3.4 | 在 1.3.3 基础上做修复与优化：「清除本次数据」原来只清了内存里的设备条目，而 iptables 计数是内核累计值，下一轮采样（约 2 秒）就把历史总量又读了回来——现在按清零时刻记录每个 IP 的计数基线，之后只上报增量，规则被重建导致计数掉回 0 时基线自动下移，流量与累计值真正从 0 开始；清除时同时归零内置 DNS 的查询数与不同域名数，导出页不再出现「0 条记录 / N 个域名」的自相矛盾；本机连接自己热点时，设备卡隐藏「断开连接 / 移除」，只保留改名，避免误操作切断本机网络；本机地址从「每 2 秒枚举网卡」改为 10 秒缓存，启停门户与切换热点时立即失效重读；导出页新增「统计起点」，上次报告显示为「下载/域启/xxx.html」而不是一长串 content:// 地址，刚导出的那一份不再重复出现两次；版本 1.3.4 / versionCode 26 |
 | v1.3.3 | 在 1.3.2 基础上继续更新：应用与包名识别修正——王者荣耀改为 `com.tencent.tmgp.sgame`，微信补 `mmbiz.qpic.cn`、抖音补 `iesdouyin.com` 等专属域名，`qq.com` / `snssdk.com` / `alicdn.com` / `tbcdn.cn` / `163.com` / `sinaimg.cn` 等共用 CDN 域名从具体应用移出，改标为腾讯 / 字节跳动 / 阿里巴巴 / 网易 / 新浪平台服务，不再把抖音识别成今日头条、把微信图片识别成 QQ；本机连接自己热点时，实时页新增「本机也连接了这个热点」提示卡，设备列表与详情页用「本机 / 本设备」徽标标出并说明流量会重复计入；导出页新增「清除本次数据」（清空设备列表、流量与访问记录，保留授权、设置和已导出文件，下一轮重新统计），以及「查看 HTML 报告 / 查看上次报告」与三级预览页，WebView 只读渲染导出文件，不必再去文件管理器查找；导出文件引用持久化，重启应用仍可查看最近一次报告；版本 1.3.3 / versionCode 25 |
@@ -230,6 +231,7 @@ gradlew.bat :app:assembleDebug
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.4 | `Yuqi-Portal-v1.4.apk` |
 | v1.3.5 | `Yuqi-Portal-v1.3.5.apk` |
 | v1.3.4 | `Yuqi-Portal-v1.3.4.apk` |
 | v1.3.3 | `Yuqi-Portal-v1.3.3.apk` |

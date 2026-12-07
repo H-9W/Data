@@ -5,6 +5,9 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -39,6 +42,20 @@ class PortalDnsServer(
 
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
+
+    /**
+     * 1.4：上游转发不再占用接收循环。
+     * 原来一次上游超时（1.1s）× 多个上游会把整个 DNS 循环堵住，所有设备一起变慢；
+     * 现在转发放到小线程池，接收循环只做分包和门户应答。
+     */
+    @Volatile
+    private var forwarder: ThreadPoolExecutor? = null
+
+    /** 每个转发线程复用一条 UDP socket，避免每次查询都新建（省 fd 与系统调用）。 */
+    private val forwardSocket = object : ThreadLocal<DatagramSocket>() {
+        override fun initialValue(): DatagramSocket =
+            DatagramSocket().apply { soTimeout = UPSTREAM_TIMEOUT_MS }
+    }
 
     private val queryCount = AtomicLong(0)
     private val answerCount = AtomicLong(0)
@@ -75,6 +92,14 @@ class PortalDnsServer(
             udp.reuseAddress = true
             udp.bind(InetSocketAddress("0.0.0.0", port))
             socket = udp
+            forwarder = ThreadPoolExecutor(
+                FORWARD_THREADS,
+                FORWARD_THREADS,
+                30L,
+                TimeUnit.SECONDS,
+                ArrayBlockingQueue(FORWARD_QUEUE),
+                { runnable -> Thread(runnable, "yq-dns-fwd").apply { isDaemon = true } }
+            ).apply { allowCoreThreadTimeOut(true) }
             running = true
             thread = Thread({ loop(udp) }, "yq-dns").apply {
                 isDaemon = true
@@ -85,6 +110,8 @@ class PortalDnsServer(
             running = false
             runCatching { socket?.close() }
             socket = null
+            forwarder?.shutdownNow()
+            forwarder = null
             false
         }
     }
@@ -95,6 +122,8 @@ class PortalDnsServer(
         socket = null
         thread?.interrupt()
         thread = null
+        forwarder?.shutdownNow()
+        forwarder = null
     }
 
     private fun loop(udp: DatagramSocket) {
@@ -117,21 +146,44 @@ class PortalDnsServer(
                     synchronized(hostSet) { hostSet.add(host) }
                 }
                 // 已放行设备：转发到上游真实解析（同时记录域名）；未放行仍返回门户地址
-                val forwarded = if (host.isNotBlank() && isApproved?.invoke(ip) == true) {
-                    forwardToUpstream(request, packet, udp)
-                } else {
-                    false
+                val needsForward = host.isNotBlank() && isApproved?.invoke(ip) == true
+                val pool = forwarder
+                if (needsForward && pool != null && !pool.isShutdown &&
+                    runCatching {
+                        pool.execute { forwardAsync(request, packet, udp, ip, host) }
+                    }.isSuccess
+                ) {
+                    continue
                 }
-                if (!forwarded) {
-                    val response = buildResponse(request) ?: continue
-                    udp.send(DatagramPacket(response, response.size, packet.address, packet.port))
-                }
+                // 线程池满 / 未放行：同步走门户应答，至少保证设备能解析到网关
+                val response = buildResponse(request) ?: continue
+                udp.send(DatagramPacket(response, response.size, packet.address, packet.port))
                 answerCount.incrementAndGet()
                 runCatching { onQuery?.invoke(ip, host) }
             } catch (_: Exception) {
                 // 单包异常不影响服务
             }
         }
+    }
+
+    /** 在转发线程里完成一次上游往返；失败则回落门户应答，不让设备断网。 */
+    private fun forwardAsync(
+        request: ByteArray,
+        client: DatagramPacket,
+        udp: DatagramSocket,
+        ip: String,
+        host: String
+    ) {
+        val forwarded = runCatching { forwardToUpstream(request, client, udp) }.getOrDefault(false)
+        if (!forwarded) {
+            runCatching {
+                buildResponse(request)?.let { response ->
+                    udp.send(DatagramPacket(response, response.size, client.address, client.port))
+                }
+            }
+        }
+        answerCount.incrementAndGet()
+        runCatching { onQuery?.invoke(ip, host) }
     }
 
     /**
@@ -146,23 +198,20 @@ class PortalDnsServer(
     ): Boolean {
         val servers = upstreams?.invoke().orEmpty().filter { it.isNotBlank() }
         if (servers.isEmpty()) return false
+        val socket = runCatching { forwardSocket.get() }.getOrNull() ?: return false
         for (server in servers) {
+            if (!running) return false
             val ok = runCatching {
-                java.net.DatagramSocket().use { socket ->
-                    socket.soTimeout = 1100
-                    socket.send(
-                        DatagramPacket(request, request.size, InetSocketAddress(server, 53))
-                    )
-                    val buffer = ByteArray(2048)
-                    val reply = DatagramPacket(buffer, buffer.size)
-                    socket.receive(reply)
-                    if (reply.length <= 0) {
-                        false
-                    } else {
-                        val out = reply.data.copyOfRange(0, reply.length)
-                        udp.send(DatagramPacket(out, out.size, client.address, client.port))
-                        true
-                    }
+                socket.send(DatagramPacket(request, request.size, InetSocketAddress(server, 53)))
+                val buffer = ByteArray(2048)
+                val reply = DatagramPacket(buffer, buffer.size)
+                socket.receive(reply)
+                if (reply.length <= 0) {
+                    false
+                } else {
+                    val out = reply.data.copyOfRange(0, reply.length)
+                    udp.send(DatagramPacket(out, out.size, client.address, client.port))
+                    true
                 }
             }.getOrDefault(false)
             if (ok) return true
@@ -317,6 +366,10 @@ class PortalDnsServer(
         const val DEFAULT_PORT = 15353
         private const val HEADER_SIZE = 12
         private const val ANSWER_SIZE = 16
+        /** 1.4：上游转发线程数 / 排队上限 / 单次上游超时。 */
+        private const val FORWARD_THREADS = 4
+        private const val FORWARD_QUEUE = 32
+        private const val UPSTREAM_TIMEOUT_MS = 1100
         // TTL 用 0：登录成功后客户端不能继续沿用「域名 → 网关」的缓存
         private const val TTL_SECONDS = 0
         private const val TYPE_A = 1

@@ -1525,7 +1525,8 @@ private fun ExportPage(
                     SectionTitle(title = "上次导出的报告", subtitle = "保留在本机，可直接预览")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = state.lastExportLabel ?: ref,
+                        // 1.4：老记录没有「给人看的位置」，按引用反查可读文件名，别把 content:// 露给用户
+                        text = state.lastExportLabel ?: ref.let { DataExport.labelFor(context, it) },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
@@ -1704,13 +1705,14 @@ private fun AboutPage(onBack: () -> Unit) {
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.3.5 在 1.3.4 基础上做导出与报告的可靠性修复")
+                SectionTitle(title = "本次更新", subtitle = "v1.4 在 1.3.5 基础上专做修复、优化、流畅与稳定")
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("导出不再可能把应用带崩：报告生成与写盘全程兜底，出错只在结果卡里显示「导出失败」与原因并给出重试提示，不再无提示退回桌面")
-                UpdateLine("报告可以直接交给别的应用：导出完成卡新增「用其他应用打开」，一键交给浏览器或聊天工具，不必先去文件管理器找；Android 10 以下通过 FileProvider 临时授权")
-                UpdateLine("报告文件名改成中文：写入「下载/域启/域启报告-年月日-时分秒.html」，在下载目录里一眼能认出来，不再是 yuqi-report 一串英文")
-                UpdateLine("报告内标注更明确：本机设备带「本机」标，报告顶部写明统计起点，拿到报告的人不会把本机流量当成访客流量")
-                UpdateLine("导出完成卡显示文件大小，确认报告确实写进去了")
+                UpdateLine("门户服务不再无限开线程：改成固定 8 个工作线程加 32 个排队位，被扫描器或抓包工具连点也不会堆出上百个线程拖慢整机；端口被占时不再漏 socket")
+                UpdateLine("DNS 转发放到后台执行：已放行设备的上游解析不再堵住接收循环，一条慢查询只影响它自己；上游 socket 复用、失败自动回落门户应答，设备不会因为上游抖动解析不到")
+                UpdateLine("设备状态缓存改成不可分割的一份：消除「时间戳与内容不配套」的竞态，设备离开后基线计数一并回收，长时间开着不会越攒越占内存")
+                UpdateLine("界面不再被无意义的刷新叫醒：每轮状态内容没变就不写状态，门户未启动时采样间隔放宽到 3.5 秒，空转少一次 su 调用")
+                UpdateLine("旧记录兼容：升级前导出的报告只存了文件引用，「上次导出的报告」不再显示一长串 content:// 地址，而是按引用反查可读文件名")
+                UpdateLine("顺带清理了重复变量与挤在一行的注释和函数，代码更难出问题")
             }
         }
 
@@ -1768,6 +1770,8 @@ private fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.4", "线程池与队列有界不再无限开线程、DNS 异步转发不堵接收循环、状态缓存去竞态与基线回收、内容不变不写状态、空转降频、旧导出记录标签反查")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.5", "导出全程兜底不再带崩应用、报告可用其他应用打开、报告文件名中文化与本机/统计起点标注")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.3.4", "清除数据真正归零、本机设备防误删、本机地址缓存、导出页统计起点与更清晰的报告入口")

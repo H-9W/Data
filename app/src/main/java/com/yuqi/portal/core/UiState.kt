@@ -88,6 +88,20 @@ data class UiState(
     val firewallCapable: Boolean get() = activationMode == ActivationMode.ROOT && rootGranted
 }
 
+/**
+ * 1.4：忽略纯时钟字段（本轮采样时间、设备最后出现时间）后比较内容。
+ *
+ * 用来避免「什么都没变也写一次状态」：在线设备的 lastSeen 每轮都在变、全 0 的历史
+ * 每轮都是新列表，直接比 `==` 永远不相等，结果每 2 秒都会叫醒一次界面。
+ */
+fun UiState.sameContentAs(other: UiState): Boolean {
+    if (this === other) return true
+    if (this == other) return true
+    val a = copy(lastSampleAt = 0L, devices = devices.map { it.copy(lastSeen = 0L) })
+    val b = other.copy(lastSampleAt = 0L, devices = other.devices.map { it.copy(lastSeen = 0L) })
+    return a == b
+}
+
 /** 新设备接入 / 申请上网时的提示事件。 */
 @Immutable
 data class NewDeviceAlert(

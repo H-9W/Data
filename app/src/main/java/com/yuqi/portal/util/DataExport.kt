@@ -230,6 +230,42 @@ object DataExport {
     }
 
     /**
+     * 1.4：老版本只存了文件引用、没存「给人看的位置」，导出页就会露出一长串
+     * `content://media/external/downloads/3276`。标签缺失时按引用反查一次可读文件名。
+     */
+    fun labelFor(context: Context, ref: String): String {
+        if (ref.isBlank()) return ref
+        return runCatching {
+            if (ref.startsWith("content://")) {
+                val uri = Uri.parse(ref)
+                val columns = arrayOf(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.RELATIVE_PATH
+                )
+                context.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val name = runCatching { cursor.getString(0) }.getOrNull()
+                    val folder = runCatching { cursor.getString(1) }.getOrNull()
+                    if (name.isNullOrBlank()) null else folderLabel(folder) + name
+                } ?: ref
+            } else {
+                File(ref).name.ifBlank { ref }
+            }
+        }.getOrDefault(ref)
+    }
+
+    /** MediaStore 存的相对路径是 `Download/域启/`，界面上换成中文「下载/域启/」。 */
+    private fun folderLabel(relative: String?): String {
+        val cleaned = relative.orEmpty().trim('/')
+        if (cleaned.isEmpty()) return ""
+        val parts = cleaned.split('/').toMutableList()
+        if (parts.firstOrNull().equals(Environment.DIRECTORY_DOWNLOADS, ignoreCase = true)) {
+            parts[0] = "下载"
+        }
+        return parts.joinToString("/") + "/"
+    }
+
+    /**
      * 1.3.5：把导出结果转成「用其他应用打开」的 Intent。
      * 10+ 直接用 MediaStore 的 content:// 地址；更低版本走 FileProvider 临时授权。
      */

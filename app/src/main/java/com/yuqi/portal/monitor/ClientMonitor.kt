@@ -97,11 +97,14 @@ class ClientMonitor(
     private var baselineActive = false
 
     /** 最近一次网络状态原始输出与读取时间：dumpsys 开销大，按 [STATE_CACHE_MS] 复用。 */
-    @Volatile
-    private var stateCache: NetworkState? = null
+    private data class CachedState(val at: Long, val state: NetworkState)
 
+    /**
+     * 1.4：原来用「缓存内容 + 缓存时间」两个 @Volatile 字段，读的一方可能拿到
+     * 旧时间戳配新内容（或反过来），把 4 秒缓存判成过期。合成一个不可变对象后读写一致。
+     */
     @Volatile
-    private var stateCacheAt = 0L
+    private var cachedState: CachedState? = null
 
     /** 多核时把 iptables 计数放到独立线程，与热点状态读取重叠进行。 */
     private val auxExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -265,7 +268,12 @@ class ClientMonitor(
                 )
             }
 
-            for (ip in dropList) entries.remove(ip)
+            for (ip in dropList) {
+                entries.remove(ip)
+                // 1.4：设备记录清掉后基线也跟着回收，长时间运行不会越攒越多
+                baselineUp.remove(ip)
+                baselineDown.remove(ip)
+            }
 
             return MonitorSnapshot(
                 devices = samples.sortedWith(compareByDescending<DeviceSample> { it.online }.thenBy { it.ip }),
@@ -341,8 +349,7 @@ class ClientMonitor(
             entries.clear()
             hiddenIps.clear()
             hiddenMacs.clear()
-            stateCache = null
-            stateCacheAt = 0L
+            cachedState = null
             baselineUp.clear()
             baselineDown.clear()
             // 下一轮采样先把当前内核计数记为基线，本轮及之后的累计值才从 0 开始
@@ -379,15 +386,14 @@ class ClientMonitor(
         val now = System.currentTimeMillis()
         // 多条命令合并成一次 su，但 dumpsys tethering 本身很重：4 秒内直接复用上次结果，
         // 设备出现最多晚 4 秒，量化的流量与速率仍按每轮计数刷新。
-        stateCache?.let { if (now - stateCacheAt < STATE_CACHE_MS) return it }
+        cachedState?.let { if (now - it.at < STATE_CACHE_MS) return it.state }
         // shell 未就绪（未授权 / Shizuku 未连接）时直接跳过，避免每次采样都等一个 8 秒超时
         if (!Shell.isReady()) return NetworkState("", "", "", "")
 
         // 多核：三条命令分到不同常驻会话同时跑；单核仍合成一次 su，减少往返
         val state = if (Shell.parallelEnabled()) readStateParallel() else readStateCombined()
         if (state.tether.isEmpty() && state.neigh.isEmpty() && state.arp.isEmpty()) return state
-        stateCache = state
-        stateCacheAt = now
+        cachedState = CachedState(now, state)
         return state
     }
 

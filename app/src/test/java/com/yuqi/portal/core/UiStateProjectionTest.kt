@@ -1,7 +1,9 @@
 package com.yuqi.portal.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -79,5 +81,34 @@ class UiStateProjectionTest {
         // 值相同的新实例必须相等，卡片才能被 Compose 跳过
         assertEquals(device, device.copy())
         assertNotEquals(device, device.copy(downBps = 21))
+    }
+
+    @Test
+    fun sameContentIgnoresSampleClock() {
+        val device = DeviceSnapshot(
+            mac = "aa:bb:cc:dd:ee:ff",
+            ip = "192.168.43.23",
+            name = "小明",
+            status = com.yuqi.portal.session.SessionStatus.APPROVED,
+            online = true,
+            upBps = 0,
+            downBps = 0,
+            totalUp = 0,
+            totalDown = 0,
+            upHistory = List(60) { 0L },
+            downHistory = List(60) { 0L },
+            lastSeen = 1_000L
+        )
+        val a = baseState().copy(devices = listOf(device), lastSampleAt = 1_000L)
+        // 只有采样时间和「最后出现时间」前进，速率 / 流量 / 在线状态都没变
+        val b = a.copy(
+            lastSampleAt = 3_000L,
+            devices = listOf(device.copy(lastSeen = 3_000L, upHistory = List(60) { 0L }))
+        )
+        assertTrue(a.sameContentAs(b))
+        // 真的变了就不能跳过
+        assertFalse(a.sameContentAs(b.copy(totalDownBps = 4_096)))
+        assertFalse(a.sameContentAs(b.copy(devices = listOf(device.copy(online = false)))))
+        assertFalse(a.sameContentAs(b.copy(running = false)))
     }
 }

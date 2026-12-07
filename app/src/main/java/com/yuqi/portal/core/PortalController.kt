@@ -1256,9 +1256,11 @@ class PortalController private constructor(context: Context) {
                 }
                 // 空闲（门户未运行且无在线设备）时降频；界面退到后台时进一步降频，
                 // 避免应用在后台仍按 2 秒一次拉起 su 读 dumpsys。
+                // 1.4：前台空转也不再按用户的 1~2 秒跑，最慢 3.5 秒一次——没东西可看时没必要抢 su。
                 val busy = running || _uiState.value.onlineCount > 0
+                val requested = settings.sampleIntervalMs.toLong()
                 val interval = when {
-                    uiVisible -> settings.sampleIntervalMs.toLong()
+                    uiVisible -> if (busy) requested else maxOf(requested, IDLE_INTERVAL_MS)
                     busy -> BACKGROUND_BUSY_INTERVAL_MS
                     else -> BACKGROUND_IDLE_INTERVAL_MS
                 }
@@ -1423,8 +1425,8 @@ class PortalController private constructor(context: Context) {
 
         val upHistory = appendHistory(_uiState.value.upHistory, snapshot.totalUpBps)
         val downHistory = appendHistory(_uiState.value.downHistory, snapshot.totalDownBps)
-        _uiState.update {
-            it.copy(
+        _uiState.update { current ->
+            val next = current.copy(
                 hotspot = detected,
                 scanning = false,
                 starting = starting,
@@ -1459,6 +1461,8 @@ class PortalController private constructor(context: Context) {
                 upHistory = upHistory,
                 downHistory = downHistory
             )
+            // 1.4：内容与上一轮一致就保持原状态对象，界面不会被每 2 秒的状态写入叫醒
+            if (next.sameContentAs(current)) current else next
         }
     }
 
@@ -1493,7 +1497,8 @@ class PortalController private constructor(context: Context) {
         }
     }
 
-    /** 返回「显示名称 to 设备型号」：别名 > 访客昵称 > UA 型号，型号在界面单独展示。 */    private fun displayIdentityFor(session: DeviceSession): Pair<String, String> {
+    /** 返回「显示名称 to 设备型号」：别名 > 访客昵称 > UA 型号，型号在界面单独展示。 */
+    private fun displayIdentityFor(session: DeviceSession): Pair<String, String> {
         val alias = settings.deviceAlias(session.mac)?.takeIf { it.isNotBlank() }
         val real = userAgents[session.ip]
             ?.let { com.yuqi.portal.util.DeviceModelCatalog.display(it) }
