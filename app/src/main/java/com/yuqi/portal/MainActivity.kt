@@ -286,78 +286,80 @@ private fun PortalDock(
     // 手势回调在 pointerInput 里长期存活，直接读 pagerState.currentPage 会拿到旧值；
     // 用 rememberUpdatedState 保证每次落位判断用的都是当前真实页
     val currentPage by rememberUpdatedState(pagerState.currentPage)
-    val iconRowHeight = 56.dp
-    val iconRowShape = RoundedCornerShape(22.dp)
+    val iconRowHeight = 52.dp
+    val iconRowShape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        val glassShape = RoundedCornerShape(30.dp)
-        val dark = isDarkSurface()
-        val glass = MaterialTheme.colorScheme.surface
-        // 悬浮玻璃：半透明材质 + 柔和高光边，没有粗黑投影
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                // 投影会让整块导航进入离屏图层，拖动时每帧重录 → 卡顿；改用亮边 + 外圈淡描边做悬浮感
-                .clip(glassShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            glass.copy(alpha = if (dark) 0.70f else 0.90f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.12f else 0.07f),
-                            glass.copy(alpha = if (dark) 0.40f else 0.54f)
-                        )
-                    )
-                )
-                .border(
-                    1.4.dp,
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.28f else 0.95f),
-                            Color.White.copy(alpha = if (dark) 0.10f else 0.55f)
-                        )
-                    ),
-                    glassShape
-                )
-        ) {
-            BoxWithConstraints(
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // 抓握条：提示这条导航本身可以按住横滑，也给悬浮块一个落点
+            Box(
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .size(width = 34.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f))
+            )
+            val glassShape = RoundedCornerShape(26.dp)
+            val dark = isDarkSurface()
+            val glass = MaterialTheme.colorScheme.surface
+            // 悬浮玻璃：半透明材质 + 柔和高光边，没有粗黑投影
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(6.dp)
-            ) {
-                val itemWidth = (maxWidth - spacing * (PortalTab.entries.size - 1)) / PortalTab.entries.size
-                val stepPx = with(LocalDensity.current) { (itemWidth + spacing).toPx() }
-
-                val itemWidthPx = with(LocalDensity.current) { itemWidth.toPx() }
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            // 位置在摆放阶段算，不参与重组：拖动时每帧只挪这一小块
-                            val page = if (dockDrag >= 0f) dockDrag
-                            else pagerState.currentPage + pagerState.currentPageOffsetFraction
-                            IntOffset((page * stepPx).roundToInt(), 0)
-                        }
-                        .width(itemWidth)
-                        .height(iconRowHeight)
-                        .clip(iconRowShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.34f else 0.24f),
-                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.18f else 0.11f)
-                                )
+                    .clip(glassShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                glass.copy(alpha = if (dark) 0.74f else 0.94f),
+                                glass.copy(alpha = if (dark) 0.48f else 0.72f)
                             )
                         )
-                        .border(
-                            1.dp,
-                            Color.White.copy(alpha = if (isDarkSurface()) 0.18f else 0.65f),
-                            iconRowShape
-                        )
-                )
+                    )
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = if (dark) 0.16f else 0.85f),
+                        glassShape
+                    )
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(6.dp)
+                ) {
+                    val itemWidth = (maxWidth - spacing * (PortalTab.entries.size - 1)) / PortalTab.entries.size
+                    val stepPx = with(LocalDensity.current) { (itemWidth + spacing).toPx() }
+
+                    val itemWidthPx = with(LocalDensity.current) { itemWidth.toPx() }
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                // 位置在摆放阶段算，不参与重组：拖动时每帧只挪这一小块
+                                val page = if (dockDrag >= 0f) dockDrag
+                                else pagerState.currentPage + pagerState.currentPageOffsetFraction
+                                IntOffset((page * stepPx).roundToInt(), 0)
+                            }
+                            .width(itemWidth)
+                            .height(iconRowHeight)
+                            .clip(iconRowShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.40f else 0.26f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.22f else 0.14f)
+                                    )
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkSurface()) 0.35f else 0.30f),
+                                iconRowShape
+                            )
+                    )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -429,6 +431,7 @@ private fun PortalDock(
                         }
                 )
             }
+            }
         }
     }
 }
@@ -441,42 +444,42 @@ private fun RowScope.DockItem(
     onClick: () -> Unit
 ) {
     val tint by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
         animationSpec = tween(200),
         label = "dockItemTint"
     )
     Box(
         modifier = Modifier
             .weight(1f)
-            .height(56.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(52.dp)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box {
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tab.label,
                     tint = tint,
-                    modifier = Modifier.size(23.dp)
+                    modifier = Modifier.size(21.dp)
                 )
                 if (badge > 0) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(start = 12.dp)
-                            .size(8.dp)
+                            .padding(start = 11.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.error)
                             .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.width(7.dp))
             Text(
                 text = tab.label,
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.3.sp),
+                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.2.sp, fontSize = 12.sp),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = tint
             )

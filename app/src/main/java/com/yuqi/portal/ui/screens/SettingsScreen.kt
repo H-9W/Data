@@ -100,6 +100,10 @@ import com.yuqi.portal.ui.components.GitHubMark
 import com.yuqi.portal.ui.components.HairlineDivider
 import com.yuqi.portal.ui.components.IconTile
 import com.yuqi.portal.ui.components.PageHeader
+import com.yuqi.portal.ui.components.PanelHeader
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextOverflow
 import com.yuqi.portal.ui.components.PrimaryAction
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.SectionTitle
@@ -266,29 +270,32 @@ fun SettingsScreen(controller: PortalController) {
 @Composable
 private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
     val colors = statusColors()
+    val authHint = when (view.authMode) {
+        AuthMode.PASSWORD -> "共享密码，访客输入即可上网"
+        AuthMode.APPROVAL -> "管理员审批后放行"
+        AuthMode.OPEN -> "免认证，连上即上网"
+    }
+    val netHint = view.hotspot?.let { "${it.interfaceName} · ${it.gatewayIp}" } ?: "自动检测接口与网关"
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 30.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
-            PageHeader(title = "设置", subtitle = "激活方式、准入规则与运行维护")
+            PageHeader(
+                title = "设置",
+                index = "03",
+                kicker = "偏好与维护",
+                subtitle = "激活方式、准入规则与运行维护都收在这里"
+            ) {
+                StatusPill(label = "v${BuildConfig.VERSION_NAME}", color = colors.ok)
+            }
         }
 
-        item(key = "status") {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "域启热点门户", style = MaterialTheme.typography.titleMedium)
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "热点认证门户 · 设备管理与访问控制",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    StatusPill(label = "v${BuildConfig.VERSION_NAME}", color = colors.ok)
-                }
+        item(key = "snapshot") {
+            SectionCard(padding = 16.dp) {
+                PanelHeader(index = "01", title = "当前配置", subtitle = "改完立即生效，不需要重启应用")
                 Spacer(modifier = Modifier.height(12.dp))
                 Row {
                     StatBlock(
@@ -317,103 +324,175 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
             }
         }
 
-        item(key = "group-connect") {
-            SectionCard(padding = 8.dp) {
-                SettingRow(
+        item(key = "tiles-1") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsTile(
                     icon = Icons.Filled.Lock,
-                    iconTint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.primary,
                     title = "激活与权限",
-                    subtitle = view.shellStatus,
-                    value = if (view.shellReady) "就绪" else "未就绪",
+                    hint = view.shellStatus,
+                    badge = if (view.shellReady) "就绪" else "未就绪",
+                    badgeColor = if (view.shellReady) colors.ok else colors.warn,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.ACTIVATION) }
                 )
-                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
-                SettingRow(
+                SettingsTile(
                     icon = Icons.Filled.Person,
-                    iconTint = colors.warn,
-                    title = "认证与上网密码",
-                    subtitle = when (view.authMode) {
-                        AuthMode.PASSWORD -> "访客输入共享密码即可上网"
-                        AuthMode.APPROVAL -> "访客提交后由管理员放行"
-                        AuthMode.OPEN -> "免认证：连上热点直接上网，不记录域名"
+                    tint = colors.warn,
+                    title = "认证与密码",
+                    hint = authHint,
+                    badge = when (view.authMode) {
+                        AuthMode.PASSWORD -> "密码"
+                        AuthMode.APPROVAL -> "审批"
+                        AuthMode.OPEN -> "开放"
                     },
+                    badgeColor = colors.warn,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.AUTH) }
                 )
             }
         }
 
-        item(key = "group-security") {
-            SectionCard(padding = 8.dp) {
-                SettingRow(
+        item(key = "tiles-2") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsTile(
                     icon = Icons.Filled.Lock,
-                    iconTint = colors.ok,
+                    tint = colors.ok,
                     title = "安全中心",
-                    subtitle = "安全评分、权限实时状态与刷新节奏",
-                    value = if (view.authMode == AuthMode.OPEN || !view.hasCustomPassword) "待加固" else "已加固",
+                    hint = "安全评分、权限状态与刷新节奏",
+                    badge = if (view.authMode == AuthMode.OPEN || !view.hasCustomPassword) "待加固" else "已加固",
+                    badgeColor = if (view.authMode == AuthMode.OPEN || !view.hasCustomPassword) colors.warn else colors.ok,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.SECURITY) }
                 )
-            }
-        }
-
-        item(key = "group-network") {
-            SectionCard(padding = 8.dp) {
-                SettingRow(
+                SettingsTile(
                     icon = Icons.Filled.Settings,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    title = "热点接口与网关",
-                    subtitle = view.hotspot?.let { "${it.interfaceName} · ${it.gatewayIp}" } ?: "自动检测",
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "热点与网关",
+                    hint = netHint,
+                    badge = if (view.dnsReady) "DNS 就绪" else "DNS 待启",
+                    badgeColor = if (view.dnsReady) colors.ok else colors.neutral,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.NETWORK) }
                 )
-                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
-                SettingRow(
-                    icon = Icons.Filled.CheckCircle,
-                    iconTint = if (view.dnsReady) colors.ok else colors.neutral,
-                    title = "DNS 引导",
-                    subtitle = if (view.dnsHijack) {
-                        if (view.dnsReady) "运行中 · 已应答 ${view.dnsQueries} 次" else "已开启，门户启动后生效"
-                    } else {
-                        "已关闭：弱网下可能不弹认证页"
-                    },
-                    onClick = { onOpen(SettingsRoute.AUTH) }
+            }
+        }
+
+        item(key = "tiles-3") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsTile(
+                    icon = Icons.Filled.Share,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "导出数据",
+                    hint = "HTML 报告、应用内预览与清除本次数据",
+                    badge = "HTML",
+                    badgeColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOpen(SettingsRoute.EXPORT) }
+                )
+                SettingsTile(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    title = "运行日志",
+                    hint = "完整记录保存在这里，可筛选与复制",
+                    badge = "${view.logCount} 条",
+                    badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOpen(SettingsRoute.LOGS) }
                 )
             }
         }
 
-        item(key = "group-maintain") {
-            SectionCard(padding = 8.dp) {
-                SettingRow(
+        item(key = "tiles-4") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsTile(
                     icon = Icons.Filled.Build,
-                    iconTint = colors.warn,
+                    tint = colors.warn,
                     title = "维护与重置",
-                    subtitle = "重建规则、重置统计、清空授权、停止门户",
+                    hint = "重建规则、重置统计、清空授权、停止门户",
+                    badge = "谨慎",
+                    badgeColor = colors.warn,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.MAINTENANCE) }
                 )
-                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
-                SettingRow(
-                    icon = Icons.Filled.Share,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    title = "导出数据",
-                    subtitle = "导出 HTML 报告、应用内预览与清除本次数据",
-                    onClick = { onOpen(SettingsRoute.EXPORT) }
-                )
-                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
-                SettingRow(
-                    icon = Icons.AutoMirrored.Filled.List,
-                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    title = "运行日志",
-                    subtitle = "完整记录保存在这里，可筛选与复制",
-                    value = "${view.logCount} 条",
-                    onClick = { onOpen(SettingsRoute.LOGS) }
-                )
-                HairlineDivider(modifier = Modifier.padding(horizontal = 12.dp))
-                SettingRow(
+                SettingsTile(
                     icon = Icons.Filled.Info,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    title = "关于与本次更新",
-                    subtitle = "版本说明、开源地址与使用指引",
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "关于与更新",
+                    hint = "版本说明、开源地址、在线更新与使用指引",
+                    badge = "v${BuildConfig.VERSION_NAME}",
+                    badgeColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.ABOUT) }
                 )
             }
+        }
+
+        item(key = "footnote") {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
+                Text(
+                    text = "域启热点门户 · 热点认证门户、设备管理与访问控制",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "设置只影响本应用与它下发的规则，不改系统网络配置",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 设置入口砖：图标砖 + 标题 + 一句说明 + 右上角状态字。
+ * 两列排布，扫一眼就能定位到要改的那一块，比长列表少一次滑动。
+ */
+@Composable
+private fun SettingsTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    title: String,
+    hint: String,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    badgeColor: Color = MaterialTheme.colorScheme.primary,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkSurface()) 0.55f else 0.85f)
+        ),
+        onClick = onClick
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconTile(icon = icon, tint = tint, size = 36.dp, iconSize = 18.dp)
+                Spacer(modifier = Modifier.weight(1f))
+                if (badge != null) {
+                    StatusPill(label = badge, color = badgeColor, dot = false)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

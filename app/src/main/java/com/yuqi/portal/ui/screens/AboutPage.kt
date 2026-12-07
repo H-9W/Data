@@ -99,7 +99,9 @@ import com.yuqi.portal.ui.components.Caption
 import com.yuqi.portal.ui.components.GitHubMark
 import com.yuqi.portal.ui.components.HairlineDivider
 import com.yuqi.portal.ui.components.IconTile
+import com.yuqi.portal.ui.components.PanelHeader
 import com.yuqi.portal.ui.components.PageHeader
+import com.yuqi.portal.ui.components.SignalPanel
 import com.yuqi.portal.ui.components.PrimaryAction
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.UpdateCard
@@ -136,35 +138,48 @@ internal fun AboutPage(onBack: () -> Unit) {
 
     SubPage(title = "关于", subtitle = "版本说明与使用指引", onBack = onBack) {
         item(key = "about") {
-            SectionCard {
+            SignalPanel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(
                         icon = Icons.Filled.Star,
-                        tint = MaterialTheme.colorScheme.primary,
-                        size = 46.dp,
+                        tint = Color(0xFF62E2C6),
+                        size = 44.dp,
                         iconSize = 22.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "域启热点门户", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME} · 全新界面设计",
+                            text = "域启热点门户",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color(0xFFEDF6F3)
+                        )
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} · 墨玉编号格栅",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color(0xFF9FC0B7)
                         )
                     }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Row {
+                    AboutStat("版本通道", "GitHub", Modifier.weight(1f))
+                    AboutStat("界面", "全面重构", Modifier.weight(1f))
+                    AboutStat("构建", "1.5.5", Modifier.weight(1f))
                 }
             }
         }
 
         item(key = "update") {
             SectionCard {
-                SectionTitle(title = "本次更新", subtitle = "v1.5.4 把下载内核抽出来做可测验证，并清掉最后一批静态告警")
+                SectionTitle(
+                    title = "本次更新",
+                    subtitle = "v1.5.5 全面重构：配色、排版、导航与三个主页面一起换掉"
+                )
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("下载内核从更新管理里抽成独立模块（DownloadEngine），不再依赖任何 Android API：整包下载、Range 续传、服务器忽略 Range 退回整包、摘要计算、进度回调都在这里，更新管理只负责状态与落盘")
-                UpdateLine("新增本地 HTTP 端点的单测：模拟支持 Range 的 206、不支持 Range 的 200、404 三种响应，验证续传偏移、整包摘要、失败时保留临时文件、进度不回退，共 6 条用例")
-                UpdateLine("Lint 从 9 条警告清到 0：小部件布局的 4 处硬编码文案移入 strings.xml、targetCellWidth/Height 标注 API 31、两处 Uri.parse 与一处 SharedPreferences.edit 改用 core-ktx 扩展")
-                UpdateLine("清掉拆分设置页时留下的多余导入，以及 1.5.3 删除旧下载实现后残留的工具函数")
+                UpdateLine("设计系统重写：主色改为更深的松绿，新增一块深墨信号板作为每页的视觉锚点，圆角阶梯整体收紧，页头统一为「索引行 + 页名 + 说明」三行结构")
+                UpdateLine("实时页重排：门户状态、在线占比环形表、实时速率、四项指标格栅、流量趋势、门户自检、门户地址按 01–04 编号自上而下收拢，不再一片灰白卡片平铺")
+                UpdateLine("权限页与设置页重排：页头带编号索引，设备概览加入竖线切分，设备卡片换成字标头像与三格指标；设置首页从长列表改为两列入口砖，一眼定位要改的那一块")
+                UpdateLine("导航重做：底部玻璃栏换成图标与文字横排，选中项整块主色渐变胶囊，并在上方加入可拖拽抓握条，手势与点击互不干扰")
             }
         }
 
@@ -226,6 +241,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.5", "全面重构：设计系统重写（深松绿主色、深墨信号板、收紧的圆角阶梯、等宽编号页头），实时/权限/设置三页与二级页全部重排版，底部导航改为横排胶囊并加入抓握条")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.4", "下载内核可测化：抽出 DownloadEngine（不依赖 Android API），用本地 HTTP 端点单测覆盖整包下载、206 续传、忽略 Range 退回整包、404 失败保留临时文件与进度单调；Lint 9 warning → 0")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.3", "在线更新再加固：下载支持 HTTP Range 断点续传（失败保留临时文件、重试接着下）、续传时摘要连续计算、拉起安装器前校验包名与签名、下载前预检缓存空间、失败提示带已下载进度")
@@ -376,3 +393,22 @@ private fun UsageBullet(text: String) {
         )
     }
 }
+
+/** 深墨面板里的小字段：上小字标签、下大一点的值。 */
+@Composable
+private fun AboutStat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF7FA79C)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color(0xFFEDF6F3)
+        )
+    }
+}
+

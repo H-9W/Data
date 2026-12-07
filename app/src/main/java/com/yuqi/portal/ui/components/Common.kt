@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuqi.portal.ui.theme.isDarkSurface
+import com.yuqi.portal.ui.theme.monoFamily
 import com.yuqi.portal.ui.theme.tabNum
 
 /** 状态配色，深色模式下用更亮的同色系保证可读性。 */
@@ -107,39 +109,68 @@ fun chartColors(): Pair<Color, Color> {
 }
 
 /**
- * 页面大标题区：左侧大字号标题 + 说明，右侧可放状态胶囊。
- * 标题只用一次，滚动时不会重复组合。
+ * 页面标题区（1.5.5 版）。
+ *
+ * 结构从「大标题 + 说明」改成「索引行 + 标题 + 说明」：
+ * 索引行由等宽编号（01 / 02 / 03）+ 细横线 + 小字标签组成，页名收小一档，
+ * 整屏的视觉重心交给内容面板，标题只负责定位。
  */
 @Composable
 fun PageHeader(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    index: String? = null,
+    kicker: String? = null,
     trailing: @Composable (RowScope.() -> Unit)? = null
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                if (index != null) {
+                    Text(
+                        text = index,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = monoFamily,
+                            letterSpacing = 1.5.sp
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                if (!kicker.isNullOrBlank()) {
+                    Text(
+                        text = kicker,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (trailing != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
             }
         }
-        if (trailing != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineLarge,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -166,7 +197,7 @@ fun SectionCard(
     }
 }
 
-/** 卡片内的小标题行：标题 + 可选说明 / 右侧操作。 */
+/** 卡片内的小标题行（1.5.5）：左侧一条竖线做锚点，标题 + 可选说明 / 右侧操作。 */
 @Composable
 fun SectionTitle(
     title: String,
@@ -175,6 +206,14 @@ fun SectionTitle(
     trailing: @Composable (RowScope.() -> Unit)? = null
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f))
+        )
+        Spacer(modifier = Modifier.width(9.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.titleMedium)
             if (!subtitle.isNullOrBlank()) {
@@ -683,8 +722,195 @@ fun Caption(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         modifier = modifier,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.2.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+/**
+ * 1.5.5 的「信号板」：一块深墨底的面板，浅色模式下也是深色。
+ *
+ * 整屏只有这一块深色，用来放最需要一眼看到的状态；其余内容退成浅色格栅，
+ * 视线进来先落在状态上，而不是落在标题或卡片边框上。
+ */
+@Composable
+fun SignalPanel(
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.large,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val dark = isDarkSurface()
+    val panelColor = if (dark) Color(0xFF16241F) else Color(0xFF10201C)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(panelColor, if (dark) Color(0xFF111B18) else Color(0xFF0A1512))
+                )
+            )
+            .padding(18.dp),
+        content = content
+    )
+}
+
+/**
+ * 编号面板头：01 / 02 这种索引 + 标题 + 说明，右侧可放状态或按钮。
+ * 面板之间靠这套索引形成顺序感，页面不再是一堆并列卡片。
+ */
+@Composable
+fun PanelHeader(
+    index: String,
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: @Composable (RowScope.() -> Unit)? = null
+) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            text = index,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = monoFamily,
+                letterSpacing = 1.sp
+            ),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Caption(subtitle)
+            }
+        }
+        if (trailing != null) Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+    }
+}
+
+/** 指标格：标签在上、等宽数值在下，左下角可带一句脚注。 */
+@Composable
+fun MetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    unit: String? = null,
+    footnote: String? = null,
+    tint: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Column(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkSurface()) 0.55f else 0.75f))
+            .padding(horizontal = 13.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = tabNum),
+                fontWeight = FontWeight.SemiBold,
+                color = tint,
+                maxLines = 1
+            )
+            if (unit != null) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
+            }
+        }
+        if (footnote != null) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = footnote,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** 自检项芯片：一个小圆点 + 名称 + 值，两列排布。 */
+@Composable
+fun CheckChip(
+    label: String,
+    value: String,
+    ok: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = statusColors()
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkSurface()) 0.5f else 0.7f))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (ok) colors.ok else colors.warn)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = if (ok) MaterialTheme.colorScheme.onSurface else colors.warn,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 字标头像：设备名首字 + 稳定配色，替代通用小人图标。 */
+@Composable
+fun Monogram(name: String, online: Boolean, modifier: Modifier = Modifier, size: Dp = 42.dp) {
+    val palette = listOf(
+        Color(0xFF0B6B5B), Color(0xFF3E6B8C), Color(0xFF7A5B8E),
+        Color(0xFF8A5A2B), Color(0xFF2F6B4A), Color(0xFF6B5B2B)
+    )
+    val seed = (name.hashCode().let { if (it < 0) -it else it }) % palette.size
+    val tint = palette[seed]
+    val letter = name.trim().take(1).ifBlank { "?" }.uppercase()
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.3f))
+            .background(
+                if (online) tint.copy(alpha = if (isDarkSurface()) 0.35f else 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = letter,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (online) tint else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 

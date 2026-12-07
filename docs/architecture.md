@@ -27,7 +27,7 @@ flowchart TB
 | `server/` | 访客门户 HTTP、DNS 应答与上游转发 | `HttpServer`、`PortalServer`、`PortalDnsServer` |
 | `session/` | 认证会话与登录限流 | `SessionManager`、`LoginGuard` |
 | `service/` | 前台服务、常驻通知、Shizuku 用户服务 | `PortalService`、`AlertNotifier` |
-| `ui/` | 三个主页面、二级页、组件与主题 | `LivePage`、`AccessPage`、`SettingsScreen`、`ExportPage`、`AboutPage` |
+| `ui/` | 三个主页面、二级页、设计系统与公共组件 | `DashboardScreen`、`DevicesScreen`、`SettingsScreen`、`ExportPage`、`AboutPage`、`theme/` |
 | `util/` | 格式化、应用识别、UA 解析、PC 名查询、导出、哈希、JSON | `AppResolver`、`DeviceUa`、`PcNameResolver`、`DataExport`、`PasswordHash`、`Json`、`CrashLog` |
 | `widget/` | 桌面小组件（RemoteViews） | `PortalWidgetProvider` |
 
@@ -48,6 +48,31 @@ flowchart TB
 - `PortalController` 汇总每轮采样结果，生成不可变的 `UiState` 快照，经 `StateFlow` 下发。
 - 写入前用 `UiState.sameContentAs` 比较（忽略采样时间戳与每台设备的 `lastSeen`），内容一致就保持原对象，Compose 不会被无意义刷新唤醒。
 - 三个主页面各订阅自己的切片，未变化的卡片与列表项跳过重组；图表只在数据变化时重绘。
+
+## 界面设计系统
+
+1.5.5 起界面统一到一套「墨玉」版式：深墨面板 + 编号格栅，颜色、圆角、字号只从主题里取。
+
+| 维度 | 取值 | 定义位置 |
+| --- | --- | --- |
+| 主色 | 浅色 `#0B6B5B`，深色 `#62E2C6` | `ui/theme/Color.kt` |
+| 深墨面板 | `#10201C` / `#16241F`（浅色模式下也是深色） | `ui/theme/Color.kt` |
+| 背景 | `#F3F5F3` / `#080D0C` | `ui/theme/Color.kt` |
+| 圆角阶梯 | 9 / 13 / 18 / 22 / 28 | `ui/theme/Theme.kt` |
+| 字号 | `headlineLarge` 26sp、`bodyLarge` 14sp、`labelSmall` 10sp（字距 0.9sp） | `ui/theme/Type.kt` |
+| 等宽字体 | `monoFamily`，用于 01–04 板块编号 | `ui/theme/Type.kt` |
+
+公共组件放在 `ui/components/`：
+
+| 组件 | 用途 |
+| --- | --- |
+| `PageHeader` | 编号 + 细横线 + kicker 的页头索引 |
+| `SignalPanel` / `PanelHeader(index)` | 深墨信号板与带编号的板块头 |
+| `MetricTile` | 2×2 / 三格指标块 |
+| `Monogram` | 按设备名哈希取色的字标头像 |
+| `CheckChip` / `SectionTitle` | 状态胶囊、带竖线锚点的小节标题 |
+
+约定：新页面只用这些令牌与组件，不在页面里写死颜色、圆角或字号；时段与流量等数字一律等宽显示，避免跳动。
 
 ## 准入链路
 

@@ -37,6 +37,7 @@ tools/               版本号递增、README 更新、机型库生成等辅助�
 - 只在 `app/src/main/java/com/yuqi/portal/` 下的 `core` / `monitor` / `server` / `session` / `firewall` / `service` / `ui` / `util` / `widget` 目录内新增文件，避免平铺新包。
 - 状态一律经 `PortalController` 汇总成不可变的 `UiState` 快照；界面只订阅自己需要的切片，不要在 Composable 里直接读服务内部字段。
 - 采样类逻辑（`su`、`iptables`、`ip neigh`、`dumpsys`）必须落在 IO 或专用线程，禁止在主线程或状态锁内执行外部命令。
+- 界面相关改动遵循 `ui/theme/` 的设计令牌（主色、深墨面板、圆角阶梯、字号、等宽数字），页面里不写死颜色 / 圆角 / 字号；页头、板块、指标块、字标头像分别用 `PageHeader`、`PanelHeader`、`MetricTile`、`Monogram`，需要新组件时先看 `ui/components/` 里是否已有现成实现。设计系统说明见 [docs/architecture.md](docs/architecture.md#界面设计系统)。
 - 面向访客的字符串（昵称、设备名、域名、UA 摘要）展示前要清洗并转义；门户响应新增或修改内容时，保持 CSP 头不变。
 - 新增第三方依赖前先讨论：当前刻意压着依赖数量，图表、JSON 解析都是自绘 / 自研，APK 体积是硬指标。
 

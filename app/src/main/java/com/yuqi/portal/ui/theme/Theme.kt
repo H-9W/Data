@@ -26,10 +26,10 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = LightSurfaceMuted,
     onSurfaceVariant = LightOnSurfaceVariant,
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFCFB),
-    surfaceContainer = Color(0xFFF7F9F8),
-    surfaceContainerHigh = Color(0xFFF2F6F5),
-    surfaceContainerHighest = Color(0xFFEDF2F1),
+    surfaceContainerLow = Color(0xFFF9FBFA),
+    surfaceContainer = Color(0xFFF4F7F5),
+    surfaceContainerHigh = Color(0xFFEEF2F0),
+    surfaceContainerHighest = Color(0xFFE8EDEB),
     outline = LightOutline,
     outlineVariant = LightOutlineVariant,
     error = DangerLight,
@@ -49,24 +49,27 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = DarkOnSurface,
     surfaceVariant = DarkSurfaceMuted,
     onSurfaceVariant = DarkOnSurfaceVariant,
-    surfaceContainerLowest = Color(0xFF080D0C),
-    surfaceContainerLow = Color(0xFF111816),
-    surfaceContainer = Color(0xFF151C1A),
-    surfaceContainerHigh = Color(0xFF1A2321),
-    surfaceContainerHighest = Color(0xFF202927),
+    surfaceContainerLowest = Color(0xFF060A09),
+    surfaceContainerLow = Color(0xFF0E1513),
+    surfaceContainer = Color(0xFF121A18),
+    surfaceContainerHigh = Color(0xFF172220),
+    surfaceContainerHighest = Color(0xFF1D2926),
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
     error = DangerDark,
     onError = Color(0xFF3A0A05)
 )
 
-/** 卡片用的统一圆角：比 Material3 默认更圆，接近系统级「大圆角方块」的语言。 */
+/**
+ * 1.5.5 的圆角阶梯整体收紧一档：面板 22、卡片 18、砖块 14，
+ * 让界面从「大圆角气泡」转向「有边界的格栅」；胶囊仍保留 999 用于标签与导航。
+ */
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = RoundedCornerShape(9.dp),
+    small = RoundedCornerShape(13.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -86,11 +89,11 @@ fun YuqiPortalTheme(
 fun isDarkSurface(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.35f
 
 /**
- * 页面背景：整车只有一种底色，顶部不再做渐变压暗。
- * 之前顶部那层渐变在实际屏幕上会被看成一条“压在内容上的阴影”，去掉后整页是干净的平底色，
- * 同时也省掉一次全屏渐变绘制。
+ * 页面背景：纯平底色，不再做任何渐变压暗。
+ * 层次交给「深墨信号板 + 浅色格栅」本身，背景只负责安静。
  */
 @Composable
-fun yuqiBackgroundBrush(): Brush =
-    Brush.verticalGradient(listOf(if (isDarkSurface()) DarkBackground else LightBackground,
-        if (isDarkSurface()) DarkBackground else LightBackground))
+fun yuqiBackgroundBrush(): Brush {
+    val tone = if (isDarkSurface()) DarkBackground else LightBackground
+    return Brush.verticalGradient(listOf(tone, tone))
+}

@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuqi.portal.core.DeviceSnapshot
 import com.yuqi.portal.core.PortalController
@@ -76,6 +77,9 @@ import com.yuqi.portal.ui.components.EmptyHint
 import com.yuqi.portal.ui.components.HairlineDivider
 import com.yuqi.portal.ui.components.MiniTrafficChart
 import com.yuqi.portal.ui.components.PageHeader
+import com.yuqi.portal.ui.components.PanelHeader
+import com.yuqi.portal.ui.components.MetricTile
+import com.yuqi.portal.ui.components.Monogram
 import com.yuqi.portal.ui.components.SectionCard
 import com.yuqi.portal.ui.components.SegmentedPill
 import com.yuqi.portal.ui.components.SoftButton
@@ -213,7 +217,12 @@ fun DevicesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
-            PageHeader(title = "权限", subtitle = "访客准入、在线状态与流量明细") {
+            PageHeader(
+                title = "设备与准入",
+                index = "02",
+                kicker = "访客管理",
+                subtitle = "谁在线、谁在等放行、各自用了多少流量"
+            ) {
                 if (pending > 0) {
                     StatusPill(label = "$pending 待处理", color = statusColors().warn)
                 }
@@ -297,18 +306,23 @@ private fun SummaryCard(
 ) {
     val colors = statusColors()
     SectionCard(padding = 16.dp) {
+        PanelHeader(index = "01", title = "当前概览", subtitle = "左起：在线 / 待处理 / 已放行 / 全部")
+        Spacer(modifier = Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatBlock(label = "在线", value = "$online", modifier = Modifier.weight(1f), valueColor = colors.ok)
+            CountDivider()
             StatBlock(
                 label = if (passwordMode) "待登录" else "待处理",
                 value = "$pending",
                 modifier = Modifier.weight(1f),
                 valueColor = if (pending > 0) colors.warn else MaterialTheme.colorScheme.onSurface
             )
+            CountDivider()
             StatBlock(label = "已放行", value = "$approved", modifier = Modifier.weight(1f))
-            StatBlock(label = "设备", value = "$total", modifier = Modifier.weight(1f))
+            CountDivider()
+            StatBlock(label = "全部", value = "$total", modifier = Modifier.weight(1f))
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         SegmentedPill(
             options = filters,
             selectedIndex = filterIndex,
@@ -318,7 +332,7 @@ private fun SummaryCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = when {
-                    running && passwordMode -> "密码模式：访客登录成功即放行，列表每 2 秒刷新"
+                    running && passwordMode -> "密码模式：访客登录成功即放行，列表随采样刷新"
                     running -> "审批模式：新设备需在这里放行后才能上网"
                     else -> "门户已停止，仅展示当前识别到的设备"
                 },
@@ -335,6 +349,17 @@ private fun SummaryCard(
             }
         }
     }
+}
+
+@Composable
+private fun CountDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 2.dp)
+            .width(1.dp)
+            .height(26.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    )
 }
 
 @Composable
@@ -381,16 +406,12 @@ private fun DeviceCard(
     } else {
         device.name.ifBlank { "未知设备" }
     }
-    val avatarColor = if (device.online) statusColor else colors.neutral
-    val initial = remember(displayTitle) {
-        displayTitle.trim().firstOrNull()?.uppercase() ?: "?"
-    }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (device.online) 1f else 0.66f),
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
@@ -398,22 +419,9 @@ private fun DeviceCard(
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkSurface()) 0.55f else 0.85f)
         )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(avatarColor.copy(alpha = if (isDarkSurface()) 0.22f else 0.13f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = initial,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = avatarColor
-                    )
-                }
+                Monogram(name = displayTitle, online = device.online, size = 40.dp)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -422,10 +430,13 @@ private fun DeviceCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = "${device.ip} · ${Formatters.maskMac(device.mac)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.2.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -439,40 +450,31 @@ private fun DeviceCard(
                 StatusPill(label = statusLabel, color = statusColor)
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = accessTime,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = accessTime,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(11.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricTile(
+                    label = "下行",
+                    value = Formatters.rate(device.downBps),
+                    tint = downColor,
                     modifier = Modifier.weight(1f)
                 )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            HairlineDivider()
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                StatBlock(
-                    label = "下载",
-                    value = Formatters.rate(device.downBps),
-                    modifier = Modifier.weight(1f),
-                    valueColor = downColor,
-                    valueStyle = MaterialTheme.typography.titleMedium
-                )
-                StatBlock(
-                    label = "上传",
+                MetricTile(
+                    label = "上行",
                     value = Formatters.rate(device.upBps),
-                    modifier = Modifier.weight(1f),
-                    valueColor = upColor,
-                    valueStyle = MaterialTheme.typography.titleMedium
+                    tint = upColor,
+                    modifier = Modifier.weight(1f)
                 )
-                StatBlock(
-                    label = "累计流量",
+                MetricTile(
+                    label = "累计",
                     value = Formatters.bytes(device.totalDown + device.totalUp),
-                    modifier = Modifier.weight(1.2f),
-                    valueStyle = MaterialTheme.typography.titleMedium
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -772,7 +774,7 @@ private fun DeviceDetailPage(
 
         item(key = "traffic") {
             SectionCard(padding = 16.dp) {
-                SectionTitle(title = "流量用量", subtitle = "本次会话累计 · 每 2 秒采样")
+                PanelHeader(index = "01", title = "流量用量", subtitle = "本次会话累计 · 每 2 秒采样")
                 Spacer(modifier = Modifier.height(12.dp))
                 Row {
                     StatBlock(
@@ -813,17 +815,15 @@ private fun DeviceDetailPage(
 
         item(key = "activity") {
             SectionCard(padding = 16.dp) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        SectionTitle(
-                            title = "访问记录",
-                            subtitle = if (state.activityLog) {
-                                "共 ${entries.size} 个域名 · ${appCount} 个应用 · 来自 DNS 解析"
-                            } else {
-                                "访问记录已在设置里关闭"
-                            }
-                        )
+                PanelHeader(
+                    index = "02",
+                    title = "访问记录",
+                    subtitle = if (state.activityLog) {
+                        "共 ${entries.size} 个域名 · ${appCount} 个应用 · 来自 DNS 解析"
+                    } else {
+                        "访问记录已在设置里关闭"
                     }
+                ) {
                     StatusPill(
                         label = if (state.activityLog) "记录中" else "已关闭",
                         color = if (state.activityLog) colors.ok else colors.neutral
