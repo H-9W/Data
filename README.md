@@ -5,7 +5,7 @@
 **把手机热点变成可管理、可审计的访客网络入口**
 
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
-![Version](https://img.shields.io/badge/version-1.5.5-0F766E)
+![Version](https://img.shields.io/badge/version-1.5.6-0F766E)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -168,6 +168,7 @@ flowchart LR
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.5.6 | 只做细节，不加功能、不动接口。① 指标格描边——`MetricTile` 补 1dp 极浅描边（浅色 0.55、深色 0.45 透明度），四项指标与下方的流量、自检卡片使用同一种边界，浅色模式下不再出现「没有轮廓的灰格」；② 流量读数——`TrafficPanel` 在曲线下方按下载 / 上传各补一列「峰值」与「均值」（取自现有两分钟采样环形缓冲，峰值 `maxOrNull`、均值 `sum / size`，空数据按 0 处理），两分钟内的波动幅度不用点进设备详情就能看出来，累计流量用一条 `HairlineDivider` 隔开仍留在底部；③ 关于页——「构建」字段从写死的 `1.5.5` 改成 `BuildConfig.VERSION_NAME`，「界面」字段改为「墨玉格栅」，避免每次发版都要回来改这两处；④ 门户页版本号同步到 1.5.6，CSS 与请求路径未动；单测 101 条 / 18 套全绿，Lint `No issues found`；本机打包时 `classes.dex` 被上一次失败构建残留的 Gradle / Kotlin 进程占用，结束这两个进程后重新构建通过；真机 PELM00 在本轮验收时掉线（`adb devices` 为空），1.5.6 未在设备上复测，APK 版本 / 签名已静态核对（vc35 / 1.5.6，证书指纹与历史一致）；版本 1.5.6 / versionCode 35 |
 | v1.5.5 | 只做界面：全面重构，三个主页面与二级页、访客门户一起换掉版式，逻辑与接口一律不动。① 设计系统——`Color.kt` 重写为更深的松绿主色（`#0B6B5B`，深色模式 `#62E2C6`）并新增深墨面板色 `#10201C` / `#16241F`，背景改 `#F3F5F3` / `#080D0C`，语义色重新取值；`Theme.kt` 把圆角阶梯整体收紧（9 / 13 / 18 / 22 / 28），背景刷退化为纯平底色；`Type.kt` 把 `headlineLarge` 由 30 收到 26sp、`bodyLarge` 15→14sp、`labelSmall` 11→10sp 且字距 0.9sp，并导出等宽 `monoFamily` 供编号使用；② 公共组件——`PageHeader` 改为「编号 + 细横线 + 小字 kicker」的索引行 + 26sp 页名 + 12sp 说明，新增 `SignalPanel`（浅色模式也是深色的墨玉面板）、`PanelHeader(index, …)`、`MetricTile`、`CheckChip`、`Monogram`（按设备名哈希取色的字标头像），`SectionTitle` 加左侧竖线锚点；③ 实时页——原文案与数据全部保留，版式换成 `SignalPanel` 深墨板（门户状态、78dp 在线占比环形表、上下行双速率、提示条）+ 2×2 `MetricTile` 格栅 + 按 01–04 编号的流量趋势 / 门户自检 / 门户地址面板；④ 权限页——页头补编号与 kicker，概览四列改竖线切分，「设备」改「全部」，设备卡片换 `Monogram` 字标头像与三格流量指标，详情页面板头统一为 `PanelHeader`；⑤ 设置页——首页从「状态卡 + 五组长列表」改成「深墨当前配置 + 两列八块入口砖（图标砖 / 标题 / 一句说明 / 右上状态字）」，二级页容器与卡片标题同步换版；⑥ 关于页——头部换成深墨面板（版本通道 / 界面 / 构建 三个字段），本次更新与版本历史追加 1.5.5，导出页沿用新卡片标题；⑦ 访客门户——配色与主应用对齐（深松绿主色、`#10201C` 深墨状态条），卡片圆角 30→24、按钮与输入框收到 14、面板标题前加等宽编号（`01` / `02`），页头加 `PORTAL · 访客认证` 索引字，手机与 PC 两种版式都重新对过；单测 101 条 / 18 套全绿，Lint `No issues found`；真机 PELM00 / Android 13 覆盖升级到 1.5.5（vc34），实时 / 权限 / 设置 / 关于四页渲染正常；版本 1.5.5 / versionCode 34 |
 | v1.5.4 | 在 1.5.3 基础上做一件事：把下载内核抽出来做可验证的测试，并把最后一批静态告警清零，不加新功能。① 结构——原本埋在 `UpdateManager` 里的下载循环（拼 Range 头、判 206/200、续写文件、喂摘要、上报进度）整段抽成 `update/DownloadEngine.kt`，不依赖任何 Android API，`UpdateManager` 只保留状态机、空间预检、校验、改名与缓存清理；② 单测——因为引擎是纯 JVM 代码，可以在单测里起一个 `ServerSocket` 手写的本地 HTTP 端点，分别模拟「支持 Range 的 206」「永远回 200 的服务器」「404」，覆盖六条路径：整包下载（大小与摘要正确）、预置 40000 字节后 206 续传（偏移 40000 且摘要仍是整包摘要）、服务器忽略 Range 时退回整包重下、`.part` 比整包还大时丢弃而不是追加、404 抛 `IOException` 且不动临时文件（才有得续）、进度回调单调不回退并最终等于总大小；③ 清理——Lint 从 9 条警告清到 `No issues found`：`widget_portal.xml` 的 4 处硬编码文案移入 `strings.xml`（`widget_title` / `widget_status_stopped` / `widget_devices_empty` / `widget_rates_empty`）、`widget_portal_info.xml` 的 `targetCellWidth/Height` 加 `tools:targetApi="31"`、`DataExport` 与 `ExportPage` 的 `Uri.parse()` 改 `toUri()`、`PortalWidget` 的 `prefs.edit().apply()` 改 core-ktx 的 `edit {}`；同时删掉拆分设置页时遗留的未用导入、以及 1.5.3 移除旧下载实现后残留的 `toHex()` 与几个 `java.io` / `java.security` 导入；单测 95 → 101 条 / 18 套全绿，Lint 0 error / 0 warning；真机 PELM00 / Android 13 从 1.3.5（vc27）覆盖升级到 1.5.4（vc33）成功，关于页与实时页渲染正常；版本 1.5.4 / versionCode 33 |
 | v1.5.3 | 在 1.5.2 基础上继续收紧在线更新，仍不加新功能：① 断点续传——下载失败不再删掉 `.part`，重试时带 `Range: bytes=N-` 从已下载的字节处接着写，服务器回 `206` 就续写、回 `200`（不支持 Range 或远端文件已变）才退回整包重下，「重新下载」按钮显式 `restart = true` 丢掉缓存从头来；② 摘要连续计算——续传时先把已有片段喂给同一个 `MessageDigest`，再追加新字节，整包 SHA-256 仍只有一份，1.5.2 的 `digest` 校验照旧生效；③ 安装前验包——拉起安装器之前用 `getPackageArchiveInfo` 读下载好的 APK，包名必须是 `com.yuqi.portal`、签名证书指纹必须与本机正在运行的这份完全一致（API 28+ 走 `signingInfo.apkContentsSigners`，26/27 退回已废弃的 `signatures`），不一致直接 `Failed` 并说明是包名不符还是签名不符，不再等到用户点了「安装」才被系统拦下；校验逻辑抽成纯函数 `ApkVerifier.verify/signaturesMatch/fingerprint`，配 `ApkVerifierTest`（包名不符 / 签名不符 / 空签名 / 损坏包 / 顺序无关 / 指纹格式）；④ 空间预检——下载前用 `StorageManager.getAllocatableBytes`（拿不到再退 `cacheDir.usableSpace`）比较「可分配空间 < 包大小 1.5 倍」，不够就当场提示需要多少、可用多少，不会写到一半才报存储失败；⑤ 失败提示带上「已下载 xx MB，重试会接着续传」，进度从断点起算；单测 89 → 95 条 / 17 套全绿，Lint 0 error / 9 warning；版本 1.5.3 / versionCode 32 |
@@ -200,6 +201,7 @@ flowchart LR
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.5.6 | `Yuqi-Portal-v1.5.6.apk` |
 | v1.5.5 | `Yuqi-Portal-v1.5.5.apk` |
 | v1.5.4 | `Yuqi-Portal-v1.5.4.apk` |
 | v1.5.3 | `Yuqi-Portal-v1.5.3.apk` |

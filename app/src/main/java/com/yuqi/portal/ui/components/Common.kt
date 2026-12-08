@@ -803,6 +803,11 @@ fun MetricTile(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkSurface()) 0.55f else 0.75f))
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkSurface()) 0.45f else 0.55f),
+                MaterialTheme.shapes.medium
+            )
             .padding(horizontal = 13.dp, vertical = 12.dp)
     ) {
         Text(

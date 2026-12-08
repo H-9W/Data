@@ -55,6 +55,7 @@ import com.yuqi.portal.core.PortalController
 import com.yuqi.portal.core.UiState
 import com.yuqi.portal.ui.components.Caption
 import com.yuqi.portal.ui.components.CheckChip
+import com.yuqi.portal.ui.components.HairlineDivider
 import com.yuqi.portal.ui.components.MetricTile
 import com.yuqi.portal.ui.components.PageHeader
 import com.yuqi.portal.ui.components.PanelHeader
@@ -420,7 +421,17 @@ private fun TrafficPanel(state: UiState, active: Boolean) {
         }
         Spacer(modifier = Modifier.height(8.dp))
         TrafficChart(down = down, up = up, modifier = Modifier.fillMaxWidth(), active = active)
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        // 1.5.6：曲线下面的读数从「只有累计」补成「峰值 / 均值」，不开新面板也能看出波动幅度
+        val downPeak = down.maxOrNull() ?: 0L
+        val upPeak = up.maxOrNull() ?: 0L
+        val downAvg = if (down.isEmpty()) 0L else down.sum() / down.size
+        val upAvg = if (up.isEmpty()) 0L else up.sum() / up.size
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            TrendReadout(color = downColor, label = "下载", peak = downPeak, avg = downAvg, modifier = Modifier.weight(1f))
+            TrendReadout(color = upColor, label = "上传", peak = upPeak, avg = upAvg, modifier = Modifier.weight(1f))
+        }
+        HairlineDivider(modifier = Modifier.padding(vertical = 9.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "累计 ↓ ${Formatters.bytes(state.totalDownBytes)}",
@@ -432,6 +443,40 @@ private fun TrafficPanel(state: UiState, active: Boolean) {
                 text = "累计 ↑ ${Formatters.bytes(state.totalUpBytes)}",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** 一条曲线的峰值与均值：左侧色点定色，右侧两行等宽数字。 */
+@Composable
+private fun TrendReadout(
+    color: Color,
+    label: String,
+    peak: Long,
+    avg: Long,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(color.copy(alpha = 0.85f))
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Column {
+            Text(
+                text = "$label 峰值 ${Formatters.rate(peak)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = "均值 ${Formatters.rate(avg)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
     }

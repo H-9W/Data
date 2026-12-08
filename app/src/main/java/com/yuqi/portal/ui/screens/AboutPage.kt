@@ -163,8 +163,8 @@ internal fun AboutPage(onBack: () -> Unit) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Row {
                     AboutStat("版本通道", "GitHub", Modifier.weight(1f))
-                    AboutStat("界面", "全面重构", Modifier.weight(1f))
-                    AboutStat("构建", "1.5.5", Modifier.weight(1f))
+                    AboutStat("界面", "墨玉格栅", Modifier.weight(1f))
+                    AboutStat("构建", "v${BuildConfig.VERSION_NAME}", Modifier.weight(1f))
                 }
             }
         }
@@ -173,13 +173,13 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(
                     title = "本次更新",
-                    subtitle = "v1.5.5 全面重构：配色、排版、导航与三个主页面一起换掉"
+                    subtitle = "v1.5.6 只动细节：指标格与卡片对齐，流量曲线补上峰值与均值"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("设计系统重写：主色改为更深的松绿，新增一块深墨信号板作为每页的视觉锚点，圆角阶梯整体收紧，页头统一为「索引行 + 页名 + 说明」三行结构")
-                UpdateLine("实时页重排：门户状态、在线占比环形表、实时速率、四项指标格栅、流量趋势、门户自检、门户地址按 01–04 编号自上而下收拢，不再一片灰白卡片平铺")
-                UpdateLine("权限页与设置页重排：页头带编号索引，设备概览加入竖线切分，设备卡片换成字标头像与三格指标；设置首页从长列表改为两列入口砖，一眼定位要改的那一块")
-                UpdateLine("导航重做：底部玻璃栏换成图标与文字横排，选中项整块主色渐变胶囊，并在上方加入可拖拽抓握条，手势与点击互不干扰")
+                UpdateLine("指标格补 1dp 极浅描边：四项指标与下方流量、自检卡片同一种边界，浅色模式下不再出现一块没有轮廓的灰格")
+                UpdateLine("流量趋势新增读数：曲线下方按下载 / 上传各列「峰值」与「均值」，两分钟内的波动幅度一眼可见，累计流量仍在分隔线下方保留")
+                UpdateLine("关于页的「构建」字段改用 BuildConfig.VERSION_NAME，不再写死版本号；「界面」字段改为「墨玉格栅」，与 1.5.5 起的版式名称对齐")
+                UpdateLine("门户页版本号同步到 1.5.6，接口、交互与数据口径均未改动")
             }
         }
 
@@ -241,6 +241,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.5.6", "细节打磨：指标格补 1dp 描边与卡片对齐，流量趋势新增下载/上传的峰值与均值读数，关于页构建字段改取 BuildConfig 版本号")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.5", "全面重构：设计系统重写（深松绿主色、深墨信号板、收紧的圆角阶梯、等宽编号页头），实时/权限/设置三页与二级页全部重排版，底部导航改为横排胶囊并加入抓握条")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.4", "下载内核可测化：抽出 DownloadEngine（不依赖 Android API），用本地 HTTP 端点单测覆盖整包下载、206 续传、忽略 Range 退回整包、404 失败保留临时文件与进度单调；Lint 9 warning → 0")
