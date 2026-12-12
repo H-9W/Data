@@ -79,7 +79,7 @@ dependencies {
     // 只依赖核心图标集；extended 会带入上万个图标，debug 包能多出 8MB+
     implementation("androidx.compose.material:material-icons-core")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
    // Shizuku：无 root 时以 shell 身份读取系统信息
     implementation(files("libs/shizuku-aidl-13.1.5.aar"))
