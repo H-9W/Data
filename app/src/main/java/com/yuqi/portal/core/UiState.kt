@@ -14,6 +14,7 @@ data class UiState(
     val rootGranted: Boolean = false,
     val rootMessage: String = "正在检测 root 权限…",
     val activationMode: ActivationMode = ActivationMode.ROOT,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val workerCount: Int = 1,
     val workersLive: Int = 0,
     val shellReady: Boolean = false,
@@ -155,6 +156,7 @@ data class UiEvents(
 @Immutable
 data class SettingsView(
     val activationMode: ActivationMode = ActivationMode.ROOT,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val shellReady: Boolean = false,
     val shellStatus: String = "未检测",
     val shizukuInstalled: Boolean = false,
@@ -184,6 +186,7 @@ data class SettingsView(
 
 fun UiState.toSettingsView(): SettingsView = SettingsView(
     activationMode = activationMode,
+    themeMode = themeMode,
     shellReady = shellReady,
     shellStatus = shellStatus,
     shizukuInstalled = shizukuInstalled,

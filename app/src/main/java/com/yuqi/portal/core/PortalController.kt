@@ -138,6 +138,15 @@ class PortalController private constructor(context: Context) {
         .distinctUntilChanged()
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
+    /**
+     * 外观模式单独成流（1.6）：根主题只订阅这一条，
+     * 切换外观不会被每 2 秒的流量采样带着一起重组。
+     */
+    val themeMode: StateFlow<ThemeMode> = _uiState
+        .map { it.themeMode }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, _uiState.value.themeMode)
+
     private val logLock = Any()
     private val logs = ArrayDeque<String>()
     private val appliedAllows = HashMap<String, String>()
@@ -370,7 +379,12 @@ class PortalController private constructor(context: Context) {
             if (initialized) return
             initialized = true
         }
-        _uiState.update { it.copy(sampleIntervalMs = settings.sampleIntervalMs) }
+        _uiState.update {
+            it.copy(
+                sampleIntervalMs = settings.sampleIntervalMs,
+                themeMode = settings.themeMode
+            )
+        }
         scope.launch {
             // 1.5：上次是不是闪退的，写进运行日志让用户在设置页直接看到
             runCatching { CrashLog.install(appContext) }
@@ -903,6 +917,14 @@ class PortalController private constructor(context: Context) {
         val applied = settings.sampleIntervalMs
         _uiState.update { it.copy(sampleIntervalMs = applied) }
         log("实时刷新间隔：${applied / 1000} 秒")
+    }
+
+    /** 外观模式（1.6）：跟随系统 / 浅色 / 深色，写盘后立即驱动根主题切换。 */
+    fun setThemeMode(mode: ThemeMode) {
+        if (settings.themeMode == mode) return
+        settings.themeMode = mode
+        _uiState.update { it.copy(themeMode = mode) }
+        log("外观模式：${mode.label}")
     }
 
     private fun upstreamDns(): List<String> {

@@ -57,6 +57,7 @@ import com.yuqi.portal.ui.components.Caption
 import com.yuqi.portal.ui.components.CheckChip
 import com.yuqi.portal.ui.components.HairlineDivider
 import com.yuqi.portal.ui.components.MetricTile
+import com.yuqi.portal.ui.components.Monogram
 import com.yuqi.portal.ui.components.PageHeader
 import com.yuqi.portal.ui.components.PanelHeader
 import com.yuqi.portal.ui.components.PrimaryAction
@@ -68,7 +69,9 @@ import com.yuqi.portal.ui.components.StatusPill
 import com.yuqi.portal.ui.components.TrafficChart
 import com.yuqi.portal.ui.components.chartColors
 import com.yuqi.portal.ui.components.statusColors
+import com.yuqi.portal.ui.theme.monoFamily
 import com.yuqi.portal.ui.theme.tabNum
+import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.Formatters
 
 /**
@@ -76,7 +79,7 @@ import com.yuqi.portal.util.Formatters
  *
  * 自上而下是一条固定的阅读路径：
  * 深墨信号板（现在是什么状态）→ 四个指标格（关键数字）→ 流量趋势 →
- * 自检清单 → 主操作 → 门户地址。面板编号 01–04 让顺序不必靠标题去解释。
+ * 自检清单 → 主操作 → 门户地址 → 最近访问。面板编号 01–05 让顺序不必靠标题去解释。
  */
 @Composable
 fun DashboardScreen(
@@ -186,6 +189,9 @@ fun DashboardScreen(
         }
 
         item(key = "address") { PortalAddressPanel(url = state.portalUrl) }
+
+        // 1.6：访问记录一直在后台聚合，但之前只有设备详情能看到；这里把最近几条直接摆到实时页
+        item(key = "recent") { RecentVisitsPanel(state = state) }
     }
 }
 
@@ -627,4 +633,139 @@ private fun PortalAddressPanel(url: String) {
 
 private fun toast(context: Context, message: String) {
     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+}
+
+
+// ---------------- 最近访问（1.6） ----------------
+
+/**
+ * 最近访问：把一直算着、但只有设备详情能看到的访问记录摆到实时页。
+ *
+ * 每行是「应用名 + 域名 + 哪个设备 + 多久之前」，最多六条。
+ * 关闭访问记录时不假装没数据，直接说明是关着的，并提示去哪个页面打开。
+ */
+@Composable
+private fun RecentVisitsPanel(state: UiState) {
+    val colors = statusColors()
+    val visits = state.recentVisits.take(6)
+
+    SectionCard(padding = 16.dp) {
+        PanelHeader(
+            index = "05",
+            title = "最近访问",
+            subtitle = if (state.activityLog) "访客正在访问的域名 · 按时间倒序" else "访问记录已关闭"
+        ) {
+            StatusPill(
+                label = if (state.activityLog) "${state.activityTotal} 条" else "已关闭",
+                color = if (state.activityLog) colors.neutral else colors.warn,
+                dot = false
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        when {
+            !state.activityLog -> {
+                Text(
+                    text = "「认证与密码 → 访问记录」关闭后，只统计流量、不记录域名。打开后这里会显示访客去过哪里。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            visits.isEmpty() -> {
+                Text(
+                    text = if (state.running) {
+                        "还没有解析到访客的域名。访客打开网页后，这里会按时间列出最近几条。"
+                    } else {
+                        "门户未运行，暂时没有新的访问记录。启动门户并让访客连上热点后即可看到。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            else -> {
+                val now = System.currentTimeMillis()
+                visits.forEachIndexed { index, visit ->
+                    if (index > 0) {
+                        HairlineDivider(modifier = Modifier.padding(vertical = 9.dp))
+                    }
+                    RecentVisitRow(
+                        host = visit.host,
+                        at = visit.at,
+                        deviceName = state.devices.firstOrNull {
+                            it.mac == visit.key || it.ip == visit.key
+                        }?.name ?: "未知设备",
+                        now = now
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentVisitRow(
+    host: String,
+    at: Long,
+    deviceName: String,
+    now: Long
+) {
+    // 域名 → 应用名要扫一遍规则库，按 host 记忆，采样刷新时不再重复解析
+    val app = remember(host) { runCatching { AppResolver.resolve(host) }.getOrNull() }
+    val appName = app?.name ?: "未识别应用"
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Monogram(name = appName, online = true, size = 30.dp)
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = appName,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = host,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = monoFamily,
+                    letterSpacing = 0.1.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = relativeTime(at, now),
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = deviceName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** 相对时间：一分钟内「刚刚」，一小时内按分钟，一天内按小时，再久就落到日期时间。 */
+private fun relativeTime(at: Long, now: Long): String {
+    val delta = (now - at).coerceAtLeast(0L)
+    return when {
+        delta < 60_000L -> "刚刚"
+        delta < 3_600_000L -> "${delta / 60_000L} 分钟前"
+        delta < 86_400_000L -> "${delta / 3_600_000L} 小时前"
+        else -> Formatters.dateTime(at)
+    }
 }

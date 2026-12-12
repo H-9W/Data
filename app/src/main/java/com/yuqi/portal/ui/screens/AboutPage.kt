@@ -173,13 +173,13 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(
                     title = "本次更新",
-                    subtitle = "v1.5.6 只动细节：指标格与卡片对齐，流量曲线补上峰值与均值"
+                    subtitle = "v1.6 给应用加了自己的外观选择，并把访问记录摆到实时页"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("指标格补 1dp 极浅描边：四项指标与下方流量、自检卡片同一种边界，浅色模式下不再出现一块没有轮廓的灰格")
-                UpdateLine("流量趋势新增读数：曲线下方按下载 / 上传各列「峰值」与「均值」，两分钟内的波动幅度一眼可见，累计流量仍在分隔线下方保留")
-                UpdateLine("关于页的「构建」字段改用 BuildConfig.VERSION_NAME，不再写死版本号；「界面」字段改为「墨玉格栅」，与 1.5.5 起的版式名称对齐")
-                UpdateLine("门户页版本号同步到 1.5.6，接口、交互与数据口径均未改动")
+                UpdateLine("外观与主题：设置里新增入口，可跟随系统、固定浅色或固定深色；选择写盘并即时生效，冷启动仍然保持，根主题只订阅这一条状态，采样不会带着整棵界面重组；强制明暗时状态栏与导航栏图标同步翻色")
+                UpdateLine("实时页新增「最近访问」面板：按时间倒序列出访客刚访问的应用与域名、来自哪台设备、多久之前；关闭访问记录时直接说明状态，而不是显示成一片空白")
+                UpdateLine("设置首页重排为五行入口：外观与主题与导出数据并排，运行日志与维护与重置并排，关于与更新改为整行，横排放得下更多说明文字")
+                UpdateLine("门户页版本号同步到 1.6，接口与数据口径均未改动")
             }
         }
 
@@ -241,6 +241,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.6", "外观与主题：跟随系统 / 浅色 / 深色三种模式，写盘持久化并即时切换；实时页新增「最近访问」面板，按应用名、域名、设备与相对时间列出最近六条访问")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.6", "细节打磨：指标格补 1dp 描边与卡片对齐，流量趋势新增下载/上传的峰值与均值读数，关于页构建字段改取 BuildConfig 版本号")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.5", "全面重构：设计系统重写（深松绿主色、深墨信号板、收紧的圆角阶梯、等宽编号页头），实时/权限/设置三页与二级页全部重排版，底部导航改为横排胶囊并加入抓握条")

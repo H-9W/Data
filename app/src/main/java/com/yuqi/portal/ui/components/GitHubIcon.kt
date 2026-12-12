@@ -55,3 +55,22 @@ val ExternalLinkMark: ImageVector by lazy {
 private const val EXTERNAL_PATH =
     "M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7z" +
         "M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"
+
+/** 「明暗对比」标记（1.6 外观入口）：左半空、右半实，一眼看出是主题设置。 */
+val ThemeMark: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ThemeMark",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(THEME_PATH).toNodes(),
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
+}
+
+private const val THEME_PATH =
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18V4c4.41 0 8 3.59 8 8s-3.59 8-8 8z"

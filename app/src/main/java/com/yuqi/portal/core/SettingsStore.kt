@@ -64,6 +64,13 @@ class SettingsStore(context: Context) : SessionSettings {
             prefs.edit { putString(KEY_ACTIVATION, value.name) }
         }
 
+    /** 外观模式（1.6）：跟随系统 / 浅色 / 深色。 */
+    var themeMode: ThemeMode
+        get() = ThemeMode.parse(prefs.getString(KEY_THEME_MODE, null))
+        set(value) {
+            prefs.edit { putString(KEY_THEME_MODE, value.name) }
+        }
+
     /** 前台实时刷新间隔（毫秒），1.3.2：用户可在安全中心直接调整。 */
     var sampleIntervalMs: Int
         get() = prefs.getInt(KEY_SAMPLE_INTERVAL, DEFAULT_SAMPLE_INTERVAL_MS)
@@ -196,6 +203,7 @@ class SettingsStore(context: Context) : SessionSettings {
         private const val KEY_ALIASES = "device_aliases"
         private const val KEY_DNS_HIJACK = "dns_hijack"
         private const val KEY_ACTIVATION = "activation_mode"
+        private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_WORKERS = "worker_count"
         private const val KEY_ACTIVITY = "activity_log"
         private const val KEY_SAMPLE_INTERVAL = "sample_interval_ms"

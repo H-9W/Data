@@ -17,6 +17,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import android.app.Activity
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import com.yuqi.portal.ui.theme.isDarkSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -78,7 +83,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -123,7 +127,18 @@ class MainActivity : ComponentActivity() {
         // 1.5.1：启动后异步问一次 GitHub Releases，失败静默（不打扰正在用热点的人）
         UpdateManager.check(this, auto = true)
         setContent {
-            YuqiPortalTheme {
+            // 1.6：外观模式由用户决定，根主题只订阅这一条轻量流，采样不会带着整棵树重组
+            val themeMode by PortalController.get(this).themeMode.collectAsStateWithLifecycle()
+            val dark = themeMode.isDark(isSystemInDarkTheme())
+            // 强制浅色 / 深色时系统栏图标要跟着翻色，否则深色界面顶上一排黑色图标会看不见
+            val rootView = LocalView.current
+            SideEffect {
+                val window = (rootView.context as? Activity)?.window ?: return@SideEffect
+                val controller = WindowCompat.getInsetsController(window, rootView)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+            YuqiPortalTheme(darkTheme = dark) {
                 PortalApp(controller = PortalController.get(this))
             }
         }

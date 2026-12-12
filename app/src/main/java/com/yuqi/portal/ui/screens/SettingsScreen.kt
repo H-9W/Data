@@ -94,6 +94,7 @@ import com.yuqi.portal.BuildConfig
 import com.yuqi.portal.core.ActivationMode
 import com.yuqi.portal.core.PortalController
 import com.yuqi.portal.core.SettingsView
+import com.yuqi.portal.core.ThemeMode
 import com.yuqi.portal.session.AuthMode
 import com.yuqi.portal.ui.components.Caption
 import com.yuqi.portal.ui.components.GitHubMark
@@ -102,6 +103,7 @@ import com.yuqi.portal.ui.components.IconTile
 import com.yuqi.portal.ui.components.PageHeader
 import com.yuqi.portal.ui.components.PanelHeader
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.material3.Surface
 import androidx.compose.ui.text.style.TextOverflow
 import com.yuqi.portal.ui.components.PrimaryAction
@@ -112,6 +114,7 @@ import com.yuqi.portal.ui.components.SettingRow
 import com.yuqi.portal.ui.components.SoftButton
 import com.yuqi.portal.ui.components.StatBlock
 import com.yuqi.portal.ui.components.StatusPill
+import com.yuqi.portal.ui.components.ThemeMark
 import com.yuqi.portal.ui.components.statusColors
 import com.yuqi.portal.ui.theme.isDarkSurface
 import com.yuqi.portal.ui.theme.tabNum
@@ -124,7 +127,7 @@ import java.io.File
 private const val GITHUB_URL = "https://github.com/H-9W/Data"
 private const val GITHUB_REPO = "H-9W/Data"
 
-private enum class SettingsRoute { HOME, ACTIVATION, AUTH, SECURITY, NETWORK, MAINTENANCE, LOGS, EXPORT, EXPORT_PREVIEW, ABOUT }
+private enum class SettingsRoute { HOME, ACTIVATION, AUTH, SECURITY, NETWORK, APPEARANCE, MAINTENANCE, LOGS, EXPORT, EXPORT_PREVIEW, ABOUT }
 
 private enum class LogFilter(val label: String) {
     ALL("全部"), WARN("异常"), NORMAL("常规")
@@ -142,7 +145,7 @@ private fun openShizuku(context: android.content.Context) {
 }
 
 /**
- * 设置：入口页 + 五个二级页。
+ * 设置：入口页 + 六个二级页（激活与权限、认证与密码、安全中心、热点与网关、外观与主题、导出数据、运行日志、维护与重置、关于与更新）。
  *
  * 之前所有设置项、使用说明、120 行日志挤在同一个 LazyColumn 里，
  * 任何一次采样都会让整页十几个卡片重新组合；现在入口页只吃 [SettingsView] 切片，
@@ -229,6 +232,12 @@ fun SettingsScreen(controller: PortalController) {
                             controller.updateOverrides(null, null)
                             controller.refreshEnvironment()
                         },
+                        onBack = { go(SettingsRoute.HOME) }
+                    )
+
+                    SettingsRoute.APPEARANCE -> AppearancePage(
+                        view = view,
+                        onThemeMode = controller::setThemeMode,
                         onBack = { go(SettingsRoute.HOME) }
                     )
 
@@ -381,6 +390,16 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
         item(key = "tiles-3") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsTile(
+                    icon = ThemeMark,
+                    tint = MaterialTheme.colorScheme.primary,
+                    title = "外观与主题",
+                    hint = "跟随系统，或固定浅色 / 深色",
+                    badge = view.themeMode.label,
+                    badgeColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onOpen(SettingsRoute.APPEARANCE) }
+                )
+                SettingsTile(
                     icon = Icons.Filled.Share,
                     tint = MaterialTheme.colorScheme.primary,
                     title = "导出数据",
@@ -390,6 +409,11 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.EXPORT) }
                 )
+            }
+        }
+
+        item(key = "tiles-4") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsTile(
                     icon = Icons.AutoMirrored.Filled.List,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -400,11 +424,6 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.LOGS) }
                 )
-            }
-        }
-
-        item(key = "tiles-4") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsTile(
                     icon = Icons.Filled.Build,
                     tint = colors.warn,
@@ -415,17 +434,21 @@ private fun SettingsHome(view: SettingsView, onOpen: (SettingsRoute) -> Unit) {
                     modifier = Modifier.weight(1f),
                     onClick = { onOpen(SettingsRoute.MAINTENANCE) }
                 )
-                SettingsTile(
-                    icon = Icons.Filled.Info,
-                    tint = MaterialTheme.colorScheme.primary,
-                    title = "关于与更新",
-                    hint = "版本说明、开源地址、在线更新与使用指引",
-                    badge = "v${BuildConfig.VERSION_NAME}",
-                    badgeColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onOpen(SettingsRoute.ABOUT) }
-                )
             }
+        }
+
+        item(key = "tiles-5") {
+            // 关于单独占一整行：版本与更新入口比其它设置的点击频率低，横排放得下更多说明
+            SettingsTile(
+                icon = Icons.Filled.Info,
+                tint = MaterialTheme.colorScheme.primary,
+                title = "关于与更新",
+                hint = "版本说明、开源地址、在线更新与使用指引",
+                badge = "v${BuildConfig.VERSION_NAME}",
+                badgeColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onOpen(SettingsRoute.ABOUT) }
+            )
         }
 
         item(key = "footnote") {
@@ -1457,4 +1480,142 @@ private fun PasswordDialog(
             TextButton(onClick = onDismiss) { Text(text = "取消") }
         }
     )
+}
+
+
+// ---------------- 外观与主题（1.6） ----------------
+
+/**
+ * 外观：跟随系统 / 浅色 / 深色。
+ *
+ * 这项设置不经过任何重启：选择写盘的同时写进 UiState，根布局订阅的 themeMode 流一变，
+ * 整棵界面就在下一帧换色；右下的两个小样张用固定色值画，未选中时也能看清另一种明暗长什么样。
+ */
+@Composable
+private fun AppearancePage(
+    view: SettingsView,
+    onThemeMode: (ThemeMode) -> Unit,
+    onBack: () -> Unit
+) {
+    val modes = ThemeMode.ordered
+    SubPage(title = "外观与主题", subtitle = "跟随系统，或固定一种明暗", onBack = onBack) {
+        item(key = "mode") {
+            SectionCard {
+                SectionTitle(
+                    title = "显示模式",
+                    subtitle = "切换立即生效，下次打开应用仍然保持",
+                    trailing = { StatusPill(label = view.themeMode.label, color = MaterialTheme.colorScheme.primary) }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                SegmentedPill(
+                    options = modes.map { it.label },
+                    selectedIndex = modes.indexOf(view.themeMode).coerceAtLeast(0),
+                    onSelect = { index -> onThemeMode(modes[index.coerceIn(0, modes.lastIndex)]) }
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemePreview(title = "浅色", dark = false, active = !isDarkSurface(), modifier = Modifier.weight(1f))
+                    ThemePreview(title = "深色", dark = true, active = isDarkSurface(), modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        item(key = "note") {
+            SectionCard {
+                SectionTitle(title = "说明", subtitle = "关于谁跟谁走")
+                Spacer(modifier = Modifier.height(10.dp))
+                Caption("选择「跟随系统」时，系统切换深色模式，应用会自动跟着换。")
+                Spacer(modifier = Modifier.height(6.dp))
+                Caption("「浅色 / 深色」只影响本应用自身的界面，不改系统设置，也不影响桌面小组件之外的其他应用。")
+                Spacer(modifier = Modifier.height(6.dp))
+                Caption("访客打开的门户页面跟随访客自己的系统亮度，与这里的选择无关。")
+            }
+        }
+
+        item(key = "footer") {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Text(
+                    text = "深墨信号板在任何模式下都保持深色，它是这一版界面的锚点",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/** 明暗小样张：固定色值，不跟随当前主题，用来对比两种观感。 */
+@Composable
+private fun ThemePreview(
+    title: String,
+    dark: Boolean,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (dark) Color(0xFF0D1412) else Color(0xFFF3F5F3)
+    val card = if (dark) Color(0xFF1B2724) else Color(0xFFFFFFFF)
+    val line = if (dark) Color(0xFF2A3733) else Color(0xFFE2E9E6)
+    val ink = if (dark) Color(0xFFE7EFEC) else Color(0xFF10201C)
+    val muted = if (dark) Color(0xFF8FA8A1) else Color(0xFF6A7B76)
+    val accent = if (dark) Color(0xFF62E2C6) else Color(0xFF0B6B5B)
+    Column(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(bg)
+            .border(
+                if (active) 1.5.dp else 1.dp,
+                if (active) accent else line,
+                MaterialTheme.shapes.medium
+            )
+            .padding(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(text = title, style = MaterialTheme.typography.labelSmall, color = muted)
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (dark) Color(0xFF10201C) else Color(0xFF10201C))
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                Box(modifier = Modifier.fillMaxWidth(0.5f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFDCEBE6)))
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(modifier = Modifier.fillMaxWidth(0.75f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF7FA79C)))
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(card)
+                .border(1.dp, line, RoundedCornerShape(8.dp))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.size(6.dp).clip(RoundedCornerShape(2.dp)).background(accent.copy(alpha = 0.6f)))
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(modifier = Modifier.fillMaxWidth(0.6f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(ink.copy(alpha = 0.45f)))
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (dark) "墨底亮字" else "浅底深字",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+            color = muted
+        )
+    }
 }
