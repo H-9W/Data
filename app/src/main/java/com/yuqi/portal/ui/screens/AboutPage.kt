@@ -173,13 +173,13 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(
                     title = "本次更新",
-                    subtitle = "v1.6 给应用加了自己的外观选择，并把访问记录摆到实时页"
+                    subtitle = "v1.6.1 修掉 1.6 的三个小毛病，没有新功能"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                UpdateLine("外观与主题：设置里新增入口，可跟随系统、固定浅色或固定深色；选择写盘并即时生效，冷启动仍然保持，根主题只订阅这一条状态，采样不会带着整棵界面重组；强制明暗时状态栏与导航栏图标同步翻色")
-                UpdateLine("实时页新增「最近访问」面板：按时间倒序列出访客刚访问的应用与域名、来自哪台设备、多久之前；关闭访问记录时直接说明状态，而不是显示成一片空白")
-                UpdateLine("设置首页重排为五行入口：外观与主题与导出数据并排，运行日志与维护与重置并排，关于与更新改为整行，横排放得下更多说明文字")
-                UpdateLine("门户页版本号同步到 1.6，接口与数据口径均未改动")
+                UpdateLine("「最近访问」的时间会自己走：以前面板显示的是打开那一刻算出来的「刚刚」，放着不动就一直停在「刚刚」；现在面板留在屏幕上时每 30 秒重算一次，滚出屏幕就停")
+                UpdateLine("强制浅色 / 深色时状态栏与导航栏图标更可靠地翻色：改成直接用 Activity 拿窗口，不再从视图上下文里转换 Activity，避免转换失败后静默什么都不做")
+                UpdateLine("相对时间的文案挪到 util/TimeAgo 并补了单测，四条分界（刚刚 / 分钟 / 小时 / 日期时间）和「时间戳跑到未来」都钉住了，以后改阈值不会悄悄改坏文案")
+                UpdateLine("门户页版本号同步到 1.6.1，接口与数据口径均未改动")
             }
         }
 
@@ -241,6 +241,8 @@ internal fun AboutPage(onBack: () -> Unit) {
             SectionCard {
                 SectionTitle(title = "版本历史", subtitle = "逐条追加，旧版本记录不合并、不删除")
                 Spacer(modifier = Modifier.height(8.dp))
+                VersionHistoryRow("v1.6.1", "修正版：最近访问面板的相对时间每 30 秒自动重算（面板可见时），系统栏图标翻色改用 Activity 取窗口，相对时间文案抽到 util/TimeAgo 并补 5 例单测")
+                HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.6", "外观与主题：跟随系统 / 浅色 / 深色三种模式，写盘持久化并即时切换；实时页新增「最近访问」面板，按应用名、域名、设备与相对时间列出最近六条访问")
                 HairlineDivider(modifier = Modifier.padding(vertical = 2.dp))
                 VersionHistoryRow("v1.5.6", "细节打磨：指标格补 1dp 描边与卡片对齐，流量趋势新增下载/上传的峰值与均值读数，关于页构建字段改取 BuildConfig 版本号")

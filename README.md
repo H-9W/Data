@@ -5,7 +5,7 @@
 **把手机热点变成可管理、可审计的访客网络入口**
 
 [![Release](https://img.shields.io/github/v/release/H-9W/Data?label=release&color=0F766E)](https://github.com/H-9W/Data/releases/latest)
-![Version](https://img.shields.io/badge/version-1.6-0F766E)
+![Version](https://img.shields.io/badge/version-1.6.1-0F766E)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
@@ -169,6 +169,7 @@ flowchart LR
 
 | 版本 | 说明 |
 | --- | --- |
+| v1.6.1 | 修正 1.6 的三个小毛病，没有新功能、没有改数据结构。① 「最近访问」的时间会自己走：1.6 里 `now` 只在组合时取一次，面板放在屏幕上不动就一直显示「刚刚」；现在把 `now` 改成 `produceState` + 30 秒 `delay`，面板可见时重算、滚出 LazyColumn 就自动停，不影响其它页面；② 系统栏图标翻色更可靠：原先从 `LocalView.context` 里 `as? Activity` 取窗口，上下文套了 `ContextWrapper` 时会静默失败（深色界面顶上留一排黑图标），改成直接持有 `this`（Activity）取 `window`；③ 相对时间文案抽到 `util/TimeAgo.kt` 并补 `TimeAgoTest` 5 例——四条分界（59 秒 999 / 60 秒 / 1 小时 / 24 小时）与「时间戳跑到未来」都钉住，`DashboardScreen` 里那份私有实现删除；单测 106 → 111 例 / 20 套，Lint `No issues found`，APK 1,524,010 B，SHA256 `05D5C86B…4FDA6FC9`，`aapt2` 核对 vc37 / 1.6.1，证书指纹与 1.2 起各版本一致；`adb devices` 本轮仍为空，1.6.1 同样未在真机复测；版本 1.6.1 / versionCode 37 |
 | v1.6 | 这一版开始有「自己的偏好」和「看得见的访问」，仍不改门户协议。① 外观与主题——新增 `core/ThemeMode.kt`（`SYSTEM` / `LIGHT` / `DARK`，带 `parse` 容错、`label` 与 `isDark(systemDark)` 判定），存进 `SettingsStore` 的 `theme_mode`，同时进 `UiState` / `SettingsView`；`PortalController` 暴露一条只含外观的 `StateFlow<ThemeMode>`，`MainActivity` 的根主题只订阅它，因此切外观不会被每 2 秒的采样带着重组；设置首页新增「外观与主题」入口（自定义 `ThemeMark` 半明半暗图标，不引入 extended 图标库），二级页用分段控件 + 两张固定色值的小样张对比浅色 / 深色，并说明「跟随系统」与门户页面各自的取色规则，强制明暗时状态栏 / 导航栏图标同步翻色；② 实时页「最近访问」——`DeviceActivityStore.recent()` 一直有数据但此前只有设备详情能用，现在 05 号面板按时间倒序列出最近六条：应用名（`AppResolver.resolve` 按域名查，`remember(host)` 记忆避免每次采样重扫规则库）、域名（等宽小字）、设备名（按 MAC / IP 回查 `state.devices`）与相对时间（刚刚 / N 分钟前 / N 小时前 / 日期时间）；关闭访问记录时写明「只统计流量、不记录域名」并指向开关位置，门户未运行与无记录也各有对应文案；③ 设置首页改五行：外观与导出并排、日志与维护并排、关于整行；④ 版本 1.6 / versionCode 36，门户页 `var VERSION` 同步 1.6，CSS、请求路径与数据结构未动；⑤ 测试——新增 `ThemeModeTest`（空值 / 大小写 / 脏数据回退 `SYSTEM`、标签、`isDark` 六种组合、`ordered` 顺序），单测 101 → 106 条 / 19 套全绿，Lint `No issues found`；APK 1,524,002 B，SHA256 `8C13386C…1B4DBE85`，`aapt2` 核对 versionCode 36 / versionName 1.6，证书指纹与 1.2 起各版本一致；本轮 `adb devices` 为空，未在真机复测 |
 | v1.5.6 | 只做细节，不加功能、不动接口。① 指标格描边——`MetricTile` 补 1dp 极浅描边（浅色 0.55、深色 0.45 透明度），四项指标与下方的流量、自检卡片使用同一种边界，浅色模式下不再出现「没有轮廓的灰格」；② 流量读数——`TrafficPanel` 在曲线下方按下载 / 上传各补一列「峰值」与「均值」（取自现有两分钟采样环形缓冲，峰值 `maxOrNull`、均值 `sum / size`，空数据按 0 处理），两分钟内的波动幅度不用点进设备详情就能看出来，累计流量用一条 `HairlineDivider` 隔开仍留在底部；③ 关于页——「构建」字段从写死的 `1.5.5` 改成 `BuildConfig.VERSION_NAME`，「界面」字段改为「墨玉格栅」，避免每次发版都要回来改这两处；④ 门户页版本号同步到 1.5.6，CSS 与请求路径未动；单测 101 条 / 18 套全绿，Lint `No issues found`；本机打包时 `classes.dex` 被上一次失败构建残留的 Gradle / Kotlin 进程占用，结束这两个进程后重新构建通过；真机 PELM00 在本轮验收时掉线（`adb devices` 为空），1.5.6 未在设备上复测，APK 版本 / 签名已静态核对（vc35 / 1.5.6，证书指纹与历史一致）；版本 1.5.6 / versionCode 35 |
 | v1.5.5 | 只做界面：全面重构，三个主页面与二级页、访客门户一起换掉版式，逻辑与接口一律不动。① 设计系统——`Color.kt` 重写为更深的松绿主色（`#0B6B5B`，深色模式 `#62E2C6`）并新增深墨面板色 `#10201C` / `#16241F`，背景改 `#F3F5F3` / `#080D0C`，语义色重新取值；`Theme.kt` 把圆角阶梯整体收紧（9 / 13 / 18 / 22 / 28），背景刷退化为纯平底色；`Type.kt` 把 `headlineLarge` 由 30 收到 26sp、`bodyLarge` 15→14sp、`labelSmall` 11→10sp 且字距 0.9sp，并导出等宽 `monoFamily` 供编号使用；② 公共组件——`PageHeader` 改为「编号 + 细横线 + 小字 kicker」的索引行 + 26sp 页名 + 12sp 说明，新增 `SignalPanel`（浅色模式也是深色的墨玉面板）、`PanelHeader(index, …)`、`MetricTile`、`CheckChip`、`Monogram`（按设备名哈希取色的字标头像），`SectionTitle` 加左侧竖线锚点；③ 实时页——原文案与数据全部保留，版式换成 `SignalPanel` 深墨板（门户状态、78dp 在线占比环形表、上下行双速率、提示条）+ 2×2 `MetricTile` 格栅 + 按 01–04 编号的流量趋势 / 门户自检 / 门户地址面板；④ 权限页——页头补编号与 kicker，概览四列改竖线切分，「设备」改「全部」，设备卡片换 `Monogram` 字标头像与三格流量指标，详情页面板头统一为 `PanelHeader`；⑤ 设置页——首页从「状态卡 + 五组长列表」改成「深墨当前配置 + 两列八块入口砖（图标砖 / 标题 / 一句说明 / 右上状态字）」，二级页容器与卡片标题同步换版；⑥ 关于页——头部换成深墨面板（版本通道 / 界面 / 构建 三个字段），本次更新与版本历史追加 1.5.5，导出页沿用新卡片标题；⑦ 访客门户——配色与主应用对齐（深松绿主色、`#10201C` 深墨状态条），卡片圆角 30→24、按钮与输入框收到 14、面板标题前加等宽编号（`01` / `02`），页头加 `PORTAL · 访客认证` 索引字，手机与 PC 两种版式都重新对过；单测 101 条 / 18 套全绿，Lint `No issues found`；真机 PELM00 / Android 13 覆盖升级到 1.5.5（vc34），实时 / 权限 / 设置 / 关于四页渲染正常；版本 1.5.5 / versionCode 34 |
@@ -203,6 +204,7 @@ flowchart LR
 
 | 版本 | 安装包 |
 | --- | --- |
+| v1.6.1 | `Yuqi-Portal-v1.6.1.apk` |
 | v1.6 | `Yuqi-Portal-v1.6.apk` |
 | v1.5.6 | `Yuqi-Portal-v1.5.6.apk` |
 | v1.5.5 | `Yuqi-Portal-v1.5.5.apk` |

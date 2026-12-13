@@ -20,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
-import android.app.Activity
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
@@ -126,15 +125,17 @@ class MainActivity : ComponentActivity() {
         PortalController.get(this).init()
         // 1.5.1：启动后异步问一次 GitHub Releases，失败静默（不打扰正在用热点的人）
         UpdateManager.check(this, auto = true)
+        val activity = this
         setContent {
             // 1.6：外观模式由用户决定，根主题只订阅这一条轻量流，采样不会带着整棵树重组
             val themeMode by PortalController.get(this).themeMode.collectAsStateWithLifecycle()
             val dark = themeMode.isDark(isSystemInDarkTheme())
-            // 强制浅色 / 深色时系统栏图标要跟着翻色，否则深色界面顶上一排黑色图标会看不见
+            // 强制浅色 / 深色时系统栏图标要跟着翻色，否则深色界面顶上一排黑色图标会看不见。
+            // 1.6.1：直接用 Activity 拿 window，不再从 LocalView.context 里 as? Activity——
+            // 那里可能套着 ContextWrapper，转换失败就会静默什么都不做。
             val rootView = LocalView.current
             SideEffect {
-                val window = (rootView.context as? Activity)?.window ?: return@SideEffect
-                val controller = WindowCompat.getInsetsController(window, rootView)
+                val controller = WindowCompat.getInsetsController(activity.window, rootView)
                 controller.isAppearanceLightStatusBars = !dark
                 controller.isAppearanceLightNavigationBars = !dark
             }

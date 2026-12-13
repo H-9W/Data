@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,8 @@ import com.yuqi.portal.ui.theme.monoFamily
 import com.yuqi.portal.ui.theme.tabNum
 import com.yuqi.portal.util.AppResolver
 import com.yuqi.portal.util.Formatters
+import com.yuqi.portal.util.TimeAgo
+import kotlinx.coroutines.delay
 
 /**
  * 「实时」页（1.5.5 重排）。
@@ -686,7 +689,13 @@ private fun RecentVisitsPanel(state: UiState) {
             }
 
             else -> {
-                val now = System.currentTimeMillis()
+                // 1.6.1：面板停留在屏幕上时每 30 秒自己走一格，避免一直显示最初的「刚刚」
+                val now by produceState(System.currentTimeMillis()) {
+                    while (true) {
+                        delay(30_000L)
+                        value = System.currentTimeMillis()
+                    }
+                }
                 visits.forEachIndexed { index, visit ->
                     if (index > 0) {
                         HairlineDivider(modifier = Modifier.padding(vertical = 9.dp))
@@ -742,7 +751,7 @@ private fun RecentVisitRow(
         Spacer(modifier = Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = relativeTime(at, now),
+                text = TimeAgo.format(at, now),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = tabNum),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
@@ -759,13 +768,3 @@ private fun RecentVisitRow(
     }
 }
 
-/** 相对时间：一分钟内「刚刚」，一小时内按分钟，一天内按小时，再久就落到日期时间。 */
-private fun relativeTime(at: Long, now: Long): String {
-    val delta = (now - at).coerceAtLeast(0L)
-    return when {
-        delta < 60_000L -> "刚刚"
-        delta < 3_600_000L -> "${delta / 60_000L} 分钟前"
-        delta < 86_400_000L -> "${delta / 3_600_000L} 小时前"
-        else -> Formatters.dateTime(at)
-    }
-}
